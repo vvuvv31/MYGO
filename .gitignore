@@ -1,0 +1,24 @@
+/build/
+/build-*/
+/out/
+/docs/*
+!/docs/BUILDING.md
+__pycache__/
+*.pyc
+/data/
+/inputs/
+/extensions/work/
+
+# Local Monte Carlo experiments and generated patient results
+/tmp/
+
+# Local development scripts, tests, and internal notes
+/scripts/
+/tools/VALIDATION.md
+/tools/test_dij.py
+/tools/test_beamline_frame.cpp
+/AGENTS.md
+/failed.md
+/mm.md
+/mm_en.md
+/mm_zh.md

@@ -1,0 +1,249 @@
+{
+  "schema_version": 1,
+  "format": "binary",
+  "data_filename": "schneider_ion_section_stopping_v1.bin",
+  "data_size_bytes": 216007448,
+  "sections_count": 25,
+  "species_count": 18,
+  "energies_count": 60002,
+  "species_za": [
+    [
+      1,
+      1
+    ],
+    [
+      1,
+      2
+    ],
+    [
+      1,
+      3
+    ],
+    [
+      2,
+      3
+    ],
+    [
+      2,
+      4
+    ],
+    [
+      2,
+      6
+    ],
+    [
+      3,
+      6
+    ],
+    [
+      3,
+      7
+    ],
+    [
+      4,
+      7
+    ],
+    [
+      4,
+      9
+    ],
+    [
+      4,
+      10
+    ],
+    [
+      5,
+      8
+    ],
+    [
+      5,
+      10
+    ],
+    [
+      5,
+      11
+    ],
+    [
+      6,
+      10
+    ],
+    [
+      6,
+      11
+    ],
+    [
+      6,
+      12
+    ],
+    [
+      4,
+      6
+    ]
+  ],
+  "energy_grid_MeV_per_u": {
+    "minimum": 0.01,
+    "maximum": 6000.11,
+    "step": 0.1
+  },
+  "quantity": "unrestricted electronic dE/dx, linear at unit density",
+  "provenance": "TOPAS/Geant4 G4EmCalculator ComputeElectronicDEDX",
+  "geant4_version": "$Name: geant4-11-03-patch-02 [MT]$",
+  "sections": [
+    {
+      "section_id": 0,
+      "material_name": "PatientTissueFromHUNegative975",
+      "density_g_cm3": 0.0393235,
+      "c12_linear_at_100_01_mevu": 0.908304027
+    },
+    {
+      "section_id": 1,
+      "material_name": "PatientTissueFromHUNegative535",
+      "density_g_cm3": 0.470041,
+      "c12_linear_at_100_01_mevu": 12.29493661
+    },
+    {
+      "section_id": 2,
+      "material_name": "PatientTissueFromHUNegative102",
+      "density_g_cm3": 0.874911,
+      "c12_linear_at_100_01_mevu": 23.48754894
+    },
+    {
+      "section_id": 3,
+      "material_name": "PatientTissueFromHUNegative68",
+      "density_g_cm3": 0.912686,
+      "c12_linear_at_100_01_mevu": 24.36926234
+    },
+    {
+      "section_id": 4,
+      "material_name": "PatientTissueFromHUNegative38",
+      "density_g_cm3": 0.947183,
+      "c12_linear_at_100_01_mevu": 25.14798784
+    },
+    {
+      "section_id": 5,
+      "material_name": "PatientTissueFromHUNegative8",
+      "density_g_cm3": 0.980389,
+      "c12_linear_at_100_01_mevu": 25.92636739
+    },
+    {
+      "section_id": 6,
+      "material_name": "PatientTissueFromHU12",
+      "density_g_cm3": 1.00386,
+      "c12_linear_at_100_01_mevu": 26.44883986
+    },
+    {
+      "section_id": 7,
+      "material_name": "PatientTissueFromHU49",
+      "density_g_cm3": 1.04308,
+      "c12_linear_at_100_01_mevu": 27.30223412
+    },
+    {
+      "section_id": 8,
+      "material_name": "PatientTissueFromHU100",
+      "density_g_cm3": 1.0788,
+      "c12_linear_at_100_01_mevu": 27.96728918
+    },
+    {
+      "section_id": 9,
+      "material_name": "PatientTissueFromHU160",
+      "density_g_cm3": 1.10857,
+      "c12_linear_at_100_01_mevu": 28.74480971
+    },
+    {
+      "section_id": 10,
+      "material_name": "PatientTissueFromHU250",
+      "density_g_cm3": 1.16606,
+      "c12_linear_at_100_01_mevu": 29.92223992
+    },
+    {
+      "section_id": 11,
+      "material_name": "PatientTissueFromHU350",
+      "density_g_cm3": 1.23146,
+      "c12_linear_at_100_01_mevu": 31.23017756
+    },
+    {
+      "section_id": 12,
+      "material_name": "PatientTissueFromHU450",
+      "density_g_cm3": 1.29658,
+      "c12_linear_at_100_01_mevu": 32.53843765
+    },
+    {
+      "section_id": 13,
+      "material_name": "PatientTissueFromHU550",
+      "density_g_cm3": 1.36063,
+      "c12_linear_at_100_01_mevu": 33.84648992
+    },
+    {
+      "section_id": 14,
+      "material_name": "PatientTissueFromHU650",
+      "density_g_cm3": 1.42585,
+      "c12_linear_at_100_01_mevu": 35.15442607
+    },
+    {
+      "section_id": 15,
+      "material_name": "PatientTissueFromHU750",
+      "density_g_cm3": 1.4919,
+      "c12_linear_at_100_01_mevu": 36.46269672
+    },
+    {
+      "section_id": 16,
+      "material_name": "PatientTissueFromHU850",
+      "density_g_cm3": 1.55922,
+      "c12_linear_at_100_01_mevu": 37.77089092
+    },
+    {
+      "section_id": 17,
+      "material_name": "PatientTissueFromHU950",
+      "density_g_cm3": 1.62478,
+      "c12_linear_at_100_01_mevu": 39.07895508
+    },
+    {
+      "section_id": 18,
+      "material_name": "PatientTissueFromHU1050",
+      "density_g_cm3": 1.68904,
+      "c12_linear_at_100_01_mevu": 40.3874182
+    },
+    {
+      "section_id": 19,
+      "material_name": "PatientTissueFromHU1150",
+      "density_g_cm3": 1.75636,
+      "c12_linear_at_100_01_mevu": 41.69584532
+    },
+    {
+      "section_id": 20,
+      "material_name": "PatientTissueFromHU1250",
+      "density_g_cm3": 1.8216,
+      "c12_linear_at_100_01_mevu": 43.00362288
+    },
+    {
+      "section_id": 21,
+      "material_name": "PatientTissueFromHU1350",
+      "density_g_cm3": 1.88756,
+      "c12_linear_at_100_01_mevu": 44.31183637
+    },
+    {
+      "section_id": 22,
+      "material_name": "PatientTissueFromHU1450",
+      "density_g_cm3": 1.95424,
+      "c12_linear_at_100_01_mevu": 45.62027735
+    },
+    {
+      "section_id": 23,
+      "material_name": "PatientTissueFromHU2247",
+      "density_g_cm3": 2.4196,
+      "c12_linear_at_100_01_mevu": 56.26820456
+    },
+    {
+      "section_id": 24,
+      "material_name": "PatientTissueFromHU2995",
+      "density_g_cm3": 4.55248,
+      "c12_linear_at_100_01_mevu": 83.75441264
+    }
+  ],
+  "c12_cross_check": {
+    "minimum_energy_MeVu": 5,
+    "tolerance": 0.02,
+    "max_relative_difference": 0.0006214279573980282,
+    "low_energy_max_relative_difference": 0.1193279579982006
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "bundle_name": "schneider_physics_bundle_v2_1",
+  "primary_rate": {
+    "file": "data/medium/nuclear_inelastic_rates_carbon.bin"
+  },
+  "primary_package": {
+    "file": "data/medium/nuclear_final_states_carbon.bin",
+    "channels_file": "data/nuclear/schneider/carbon/final_states.channels.json"
+  },
+  "secondary_rate": {
+    "file": "data/medium/nuclear_inelastic_rates_secondary.bin"
+  },
+  "secondary_package": {
+    "file": "data/medium/nuclear_final_states_secondary.bin",
+    "channels_file": "data/nuclear/schneider/secondary/final_states.channels.json"
+  },
+  "stopping_table": {
+    "file": "data/stopping/schneider/carbon.bin"
+  },
+  "schneider_source": {
+    "file": "data/materials/schneider_hu.txt"
+  },
+  "projectile_registry": [
+    {
+      "z": 5,
+      "a": 11
+    },
+    {
+      "z": 5,
+      "a": 10
+    },
+    {
+      "z": 4,
+      "a": 9
+    },
+    {
+      "z": 4,
+      "a": 7
+    },
+    {
+      "z": 4,
+      "a": 10
+    },
+    {
+      "z": 3,
+      "a": 7
+    },
+    {
+      "z": 3,
+      "a": 6
+    },
+    {
+      "z": 2,
+      "a": 4
+    },
+    {
+      "z": 2,
+      "a": 3
+    },
+    {
+      "z": 1,
+      "a": 1
+    },
+    {
+      "z": 1,
+      "a": 2
+    },
+    {
+      "z": 1,
+      "a": 3
+    },
+    {
+      "z": 6,
+      "a": 11
+    },
+    {
+      "z": 6,
+      "a": 12
+    }
+  ],
+  "target_order": [
+    1,
+    6,
+    7,
+    8,
+    12,
+    15,
+    16,
+    17,
+    18,
+    20,
+    11,
+    19,
+    22
+  ],
+  "energy_grid": {
+    "emin": 0.1,
+    "emax": 460.1,
+    "step": 0.5,
+    "count": 921
+  },
+  "physics_list_primary": "FTFP_INCLXX",
+  "physics_list_secondary": "g4em-standard_opt4 + g4ion-binarycascade",
+  "topas_version": "4.2.p3",
+  "geant4_version": "11.03.p02",
+  "generator_commit": "1e4fc49026f633a3916920633bf24bf5c88896b6",
+  "generation_timestamp": "2026-09-04T00:51:03.512821+00:00"
+}

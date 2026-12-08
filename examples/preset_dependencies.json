@@ -1,0 +1,458 @@
+{
+  "schema": 4,
+  "scope": "Eight preset inputs and runtime physics packages. No verification JSON sidecars.",
+  "presets": {
+    "carbon_ct_broadbeam": {
+      "config": "examples/carbon_ct_broadbeam.yaml",
+      "primary": "carbon",
+      "medium": "ct",
+      "beam": "broadbeam",
+      "transport_pipeline": "carbon_broadbeam",
+      "ion_scattering": "fermi_eyges",
+      "inputs": {
+        "ct_grid_file": "inputs/rt07575_head/carbon/ct.bin",
+        "tps_spots_file": "inputs/rt07575_head/carbon/spots.csv",
+        "tps_beam_model_file": "inputs/rt07575_head/carbon/beam_model.csv",
+        "spots_upstream_air_stopping_power_file": "data/beamline/stopping_air_carbon.csv",
+        "primary_stopping_power_file": "data/medium/stopping_water_carbon.csv",
+        "all_ion_elastic_file": "data/medium/nuclear_elastic_all_ion.bin",
+        "elastic_recoil_stopping_file": "data/medium/recoil_stopping_total_carbon.bin",
+        "ct_schneider_primary_rate_file": "data/medium/nuclear_inelastic_rates_carbon.bin",
+        "ct_schneider_secondary_rate_file": "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "ct_schneider_secondary_cinel03_file": "data/medium/nuclear_final_states_secondary.bin",
+        "em_package_file": "data/medium/em_continuous.bin",
+        "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_carbon.bin"
+      },
+      "files": [
+        "data/beamline/stopping_air_carbon.csv",
+        "data/materials/schneider_hu.txt",
+        "data/medium/em_continuous.bin",
+        "data/medium/nuclear_elastic_all_ion.bin",
+        "data/medium/nuclear_final_states_carbon.bin",
+        "data/medium/nuclear_final_states_secondary.bin",
+        "data/medium/nuclear_inelastic_rates_carbon.bin",
+        "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "data/medium/recoil_stopping_total_carbon.bin",
+        "data/medium/stopping_water_carbon.csv",
+        "inputs/rt07575_head/carbon/beam_model.csv",
+        "inputs/rt07575_head/carbon/ct.bin",
+        "inputs/rt07575_head/carbon/spots.csv"
+      ]
+    },
+    "carbon_ct_minibeam": {
+      "config": "examples/carbon_ct_minibeam.yaml",
+      "primary": "carbon",
+      "medium": "ct",
+      "beam": "minibeam",
+      "transport_pipeline": "carbon_minibeam",
+      "ion_scattering": "urban_v2",
+      "inputs": {
+        "primary_stopping_power_file": "data/medium/stopping_water_carbon.csv",
+        "ct_schneider_primary_rate_file": "data/medium/nuclear_inelastic_rates_carbon.bin",
+        "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_carbon.bin",
+        "ct_schneider_secondary_rate_file": "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "ct_schneider_secondary_cinel03_file": "data/medium/nuclear_final_states_secondary.bin",
+        "em_package_file": "data/medium/em_continuous.bin",
+        "urban_mcs_package_file": "data/medium/mcs_urban.bin",
+        "minibeam_copper_cross_section_file": "data/beamline/cu_inelastic_rates_carbon.csv",
+        "minibeam_copper_elastic_file": "data/beamline/cu_elastic_carbon.csv",
+        "minibeam_copper_inclxx_file": "data/beamline/cu_final_states_carbon.bin",
+        "minibeam_copper_ion_cross_section_file": "data/beamline/cu_inelastic_rates_ions.csv",
+        "minibeam_air_urban_package_file": "data/beamline/mcs_urban_air.bin",
+        "ct_grid_file": "inputs/lung_minibeam/ct.bin",
+        "ct_schneider_file": "data/materials/schneider_hu.txt",
+        "all_ion_elastic_file": "data/medium/nuclear_elastic_all_ion.bin",
+        "elastic_recoil_stopping_file": "data/medium/recoil_stopping_total_carbon.bin",
+        "minibeam_copper_fragment_elastic_file": "data/beamline/cu_elastic_fragments.csv",
+        "minibeam_copper_fragment_urban_package_file": "data/beamline/mcs_urban_cu_fragments.bin",
+        "minibeam_em_package_file": "data/beamline/em_unrestricted.bin"
+      },
+      "files": [
+        "data/beamline/cu_elastic_carbon.csv",
+        "data/beamline/cu_elastic_fragments.csv",
+        "data/beamline/cu_final_states_carbon.bin",
+        "data/beamline/cu_inelastic_rates_carbon.csv",
+        "data/beamline/cu_inelastic_rates_ions.csv",
+        "data/beamline/em_unrestricted.bin",
+        "data/beamline/mcs_urban_air.bin",
+        "data/beamline/mcs_urban_cu_fragments.bin",
+        "data/materials/schneider_hu.txt",
+        "data/medium/em_continuous.bin",
+        "data/medium/mcs_urban.bin",
+        "data/medium/nuclear_elastic_all_ion.bin",
+        "data/medium/nuclear_final_states_carbon.bin",
+        "data/medium/nuclear_final_states_secondary.bin",
+        "data/medium/nuclear_inelastic_rates_carbon.bin",
+        "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "data/medium/recoil_stopping_total_carbon.bin",
+        "data/medium/stopping_water_carbon.csv",
+        "inputs/lung_minibeam/ct.bin"
+      ]
+    },
+    "carbon_water_broadbeam": {
+      "config": "examples/carbon_water_broadbeam.yaml",
+      "primary": "carbon",
+      "medium": "water",
+      "beam": "broadbeam",
+      "transport_pipeline": "carbon_broadbeam",
+      "ion_scattering": "fermi_eyges",
+      "inputs": {
+        "unified_water_material_file": "data/materials/water.json",
+        "primary_stopping_power_file": "data/medium/stopping_water_carbon.csv",
+        "all_ion_elastic_file": "data/medium/nuclear_elastic_all_ion.bin",
+        "elastic_recoil_stopping_file": "data/medium/recoil_stopping_total_carbon.bin",
+        "ct_schneider_primary_rate_file": "data/medium/nuclear_inelastic_rates_carbon.bin",
+        "ct_schneider_secondary_rate_file": "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "ct_schneider_secondary_cinel03_file": "data/medium/nuclear_final_states_secondary.bin",
+        "em_package_file": "data/medium/em_continuous.bin",
+        "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_carbon.bin"
+      },
+      "files": [
+        "data/materials/schneider_hu.txt",
+        "data/materials/water.json",
+        "data/medium/em_continuous.bin",
+        "data/medium/nuclear_elastic_all_ion.bin",
+        "data/medium/nuclear_final_states_carbon.bin",
+        "data/medium/nuclear_final_states_secondary.bin",
+        "data/medium/nuclear_inelastic_rates_carbon.bin",
+        "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "data/medium/recoil_stopping_total_carbon.bin",
+        "data/medium/stopping_water_carbon.csv"
+      ]
+    },
+    "carbon_water_minibeam": {
+      "config": "examples/carbon_water_minibeam.yaml",
+      "primary": "carbon",
+      "medium": "water",
+      "beam": "minibeam",
+      "transport_pipeline": "carbon_minibeam",
+      "ion_scattering": "urban_v2",
+      "inputs": {
+        "tps_spots_file": "inputs/water_minibeam/carbon/spots.csv",
+        "minibeam_copper_cross_section_file": "data/beamline/cu_inelastic_rates_carbon.csv",
+        "minibeam_copper_elastic_file": "data/beamline/cu_elastic_carbon.csv",
+        "minibeam_copper_inclxx_file": "data/beamline/cu_final_states_carbon.bin",
+        "minibeam_copper_ion_cross_section_file": "data/beamline/cu_inelastic_rates_ions.csv",
+        "em_package_file": "data/medium/em_continuous.bin",
+        "unified_water_material_file": "data/materials/water.json",
+        "ct_schneider_primary_rate_file": "data/medium/nuclear_inelastic_rates_carbon.bin",
+        "ct_schneider_secondary_rate_file": "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "ct_schneider_secondary_cinel03_file": "data/medium/nuclear_final_states_secondary.bin",
+        "primary_stopping_power_file": "data/medium/stopping_water_carbon.csv",
+        "all_ion_elastic_file": "data/medium/nuclear_elastic_all_ion.bin",
+        "elastic_recoil_stopping_file": "data/medium/recoil_stopping_total_carbon.bin",
+        "minibeam_air_urban_package_file": "data/beamline/mcs_urban_air.bin",
+        "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_carbon.bin",
+        "urban_mcs_package_file": "data/medium/mcs_urban.bin",
+        "urban_water_condensed_response_file": "data/medium/mcs_urban_water_carbon_condensed.bin",
+        "minibeam_copper_fragment_elastic_file": "data/beamline/cu_elastic_fragments.csv",
+        "minibeam_copper_fragment_urban_package_file": "data/beamline/mcs_urban_cu_fragments.bin",
+        "minibeam_em_package_file": "data/beamline/em_unrestricted.bin"
+      },
+      "files": [
+        "data/beamline/cu_elastic_carbon.csv",
+        "data/beamline/cu_elastic_fragments.csv",
+        "data/beamline/cu_final_states_carbon.bin",
+        "data/beamline/cu_inelastic_rates_carbon.csv",
+        "data/beamline/cu_inelastic_rates_ions.csv",
+        "data/beamline/em_unrestricted.bin",
+        "data/beamline/mcs_urban_air.bin",
+        "data/beamline/mcs_urban_cu_fragments.bin",
+        "data/materials/schneider_hu.txt",
+        "data/materials/water.json",
+        "data/medium/em_continuous.bin",
+        "data/medium/mcs_urban.bin",
+        "data/medium/mcs_urban_water_carbon_condensed.bin",
+        "data/medium/nuclear_elastic_all_ion.bin",
+        "data/medium/nuclear_final_states_carbon.bin",
+        "data/medium/nuclear_final_states_secondary.bin",
+        "data/medium/nuclear_inelastic_rates_carbon.bin",
+        "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "data/medium/recoil_stopping_total_carbon.bin",
+        "data/medium/stopping_water_carbon.csv",
+        "inputs/water_minibeam/carbon/spots.csv"
+      ]
+    },
+    "proton_ct_broadbeam": {
+      "config": "examples/proton_ct_broadbeam.yaml",
+      "primary": "proton",
+      "medium": "ct",
+      "beam": "broadbeam",
+      "transport_pipeline": "proton_broadbeam",
+      "ion_scattering": "fermi_eyges",
+      "inputs": {
+        "ct_schneider_primary_rate_file": "data/medium/nuclear_inelastic_rates_proton.bin",
+        "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_proton.bin",
+        "ct_schneider_secondary_rate_file": "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "ct_schneider_secondary_cinel03_file": "data/medium/nuclear_final_states_secondary.bin",
+        "em_package_file": "data/medium/em_continuous.bin",
+        "all_ion_elastic_file": "data/medium/nuclear_elastic_all_ion.bin",
+        "elastic_recoil_stopping_file": "data/medium/recoil_stopping_total_proton.bin",
+        "ct_grid_file": "inputs/rt07575_head/proton/ct.bin",
+        "tps_beam_model_file": "inputs/rt07575_head/proton/beam_model.csv",
+        "spots_upstream_air_stopping_power_file": "data/beamline/stopping_air_proton.csv",
+        "primary_stopping_power_file": "data/medium/stopping_water_proton.csv",
+        "tps_spots_file": "inputs/rt07575_head/proton/spots.csv"
+      },
+      "files": [
+        "data/beamline/stopping_air_proton.csv",
+        "data/materials/schneider_hu.txt",
+        "data/medium/em_continuous.bin",
+        "data/medium/nuclear_elastic_all_ion.bin",
+        "data/medium/nuclear_final_states_proton.bin",
+        "data/medium/nuclear_final_states_secondary.bin",
+        "data/medium/nuclear_inelastic_rates_proton.bin",
+        "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "data/medium/recoil_stopping_total_proton.bin",
+        "data/medium/stopping_water_proton.csv",
+        "inputs/rt07575_head/proton/beam_model.csv",
+        "inputs/rt07575_head/proton/ct.bin",
+        "inputs/rt07575_head/proton/spots.csv"
+      ]
+    },
+    "proton_ct_minibeam": {
+      "config": "examples/proton_ct_minibeam.yaml",
+      "primary": "proton",
+      "medium": "ct",
+      "beam": "minibeam",
+      "transport_pipeline": "proton_minibeam",
+      "ion_scattering": "urban_v2",
+      "inputs": {
+        "primary_stopping_power_file": "data/medium/stopping_water_proton.csv",
+        "ct_schneider_primary_rate_file": "data/medium/nuclear_inelastic_rates_proton.bin",
+        "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_proton.bin",
+        "ct_schneider_secondary_rate_file": "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "ct_schneider_secondary_cinel03_file": "data/medium/nuclear_final_states_secondary.bin",
+        "em_package_file": "data/medium/em_continuous.bin",
+        "urban_mcs_package_file": "data/medium/mcs_urban.bin",
+        "minibeam_copper_cross_section_file": "data/beamline/cu_inelastic_rates_proton.csv",
+        "minibeam_copper_elastic_file": "data/beamline/cu_elastic_proton.csv",
+        "minibeam_copper_inclxx_file": "data/beamline/cu_final_states_proton.bin",
+        "minibeam_copper_ion_cross_section_file": "data/beamline/cu_inelastic_rates_ions.csv",
+        "minibeam_air_urban_package_file": "data/beamline/mcs_urban_air.bin",
+        "minibeam_copper_fragment_urban_package_file": "data/beamline/mcs_urban_cu_fragments.bin",
+        "minibeam_copper_fragment_elastic_file": "data/beamline/cu_elastic_fragments.csv",
+        "ct_grid_file": "inputs/lung_minibeam/ct.bin",
+        "ct_schneider_file": "data/materials/schneider_hu.txt",
+        "all_ion_elastic_file": "data/medium/nuclear_elastic_all_ion.bin",
+        "elastic_recoil_stopping_file": "data/medium/recoil_stopping_total_proton.bin",
+        "minibeam_em_package_file": "data/beamline/em_unrestricted.bin"
+      },
+      "files": [
+        "data/beamline/cu_elastic_fragments.csv",
+        "data/beamline/cu_elastic_proton.csv",
+        "data/beamline/cu_final_states_proton.bin",
+        "data/beamline/cu_inelastic_rates_ions.csv",
+        "data/beamline/cu_inelastic_rates_proton.csv",
+        "data/beamline/em_unrestricted.bin",
+        "data/beamline/mcs_urban_air.bin",
+        "data/beamline/mcs_urban_cu_fragments.bin",
+        "data/materials/schneider_hu.txt",
+        "data/medium/em_continuous.bin",
+        "data/medium/mcs_urban.bin",
+        "data/medium/nuclear_elastic_all_ion.bin",
+        "data/medium/nuclear_final_states_proton.bin",
+        "data/medium/nuclear_final_states_secondary.bin",
+        "data/medium/nuclear_inelastic_rates_proton.bin",
+        "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "data/medium/recoil_stopping_total_proton.bin",
+        "data/medium/stopping_water_proton.csv",
+        "inputs/lung_minibeam/ct.bin"
+      ]
+    },
+    "proton_water_broadbeam": {
+      "config": "examples/proton_water_broadbeam.yaml",
+      "primary": "proton",
+      "medium": "water",
+      "beam": "broadbeam",
+      "transport_pipeline": "proton_broadbeam",
+      "ion_scattering": "fermi_eyges",
+      "inputs": {
+        "unified_water_material_file": "data/materials/water.json",
+        "primary_stopping_power_file": "data/medium/stopping_water_proton.csv",
+        "ct_schneider_primary_rate_file": "data/medium/nuclear_inelastic_rates_proton.bin",
+        "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_proton.bin",
+        "ct_schneider_secondary_rate_file": "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "ct_schneider_secondary_cinel03_file": "data/medium/nuclear_final_states_secondary.bin",
+        "em_package_file": "data/medium/em_continuous.bin",
+        "all_ion_elastic_file": "data/medium/nuclear_elastic_all_ion.bin",
+        "elastic_recoil_stopping_file": "data/medium/recoil_stopping_total_proton.bin"
+      },
+      "files": [
+        "data/materials/schneider_hu.txt",
+        "data/materials/water.json",
+        "data/medium/em_continuous.bin",
+        "data/medium/nuclear_elastic_all_ion.bin",
+        "data/medium/nuclear_final_states_proton.bin",
+        "data/medium/nuclear_final_states_secondary.bin",
+        "data/medium/nuclear_inelastic_rates_proton.bin",
+        "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "data/medium/recoil_stopping_total_proton.bin",
+        "data/medium/stopping_water_proton.csv"
+      ]
+    },
+    "proton_water_minibeam": {
+      "config": "examples/proton_water_minibeam.yaml",
+      "primary": "proton",
+      "medium": "water",
+      "beam": "minibeam",
+      "transport_pipeline": "proton_minibeam",
+      "ion_scattering": "urban_v2",
+      "inputs": {
+        "unified_water_material_file": "data/materials/water.json",
+        "primary_stopping_power_file": "data/medium/stopping_water_proton.csv",
+        "ct_schneider_primary_rate_file": "data/medium/nuclear_inelastic_rates_proton.bin",
+        "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_proton.bin",
+        "ct_schneider_secondary_rate_file": "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "ct_schneider_secondary_cinel03_file": "data/medium/nuclear_final_states_secondary.bin",
+        "em_package_file": "data/medium/em_continuous.bin",
+        "all_ion_elastic_file": "data/medium/nuclear_elastic_all_ion.bin",
+        "elastic_recoil_stopping_file": "data/medium/recoil_stopping_total_proton.bin",
+        "minibeam_copper_cross_section_file": "data/beamline/cu_inelastic_rates_proton.csv",
+        "minibeam_copper_elastic_file": "data/beamline/cu_elastic_proton.csv",
+        "minibeam_copper_inclxx_file": "data/beamline/cu_final_states_proton.bin",
+        "minibeam_copper_ion_cross_section_file": "data/beamline/cu_inelastic_rates_ions.csv",
+        "minibeam_air_urban_package_file": "data/beamline/mcs_urban_air.bin",
+        "minibeam_copper_fragment_urban_package_file": "data/beamline/mcs_urban_cu_fragments.bin",
+        "minibeam_copper_fragment_elastic_file": "data/beamline/cu_elastic_fragments.csv",
+        "urban_mcs_package_file": "data/medium/mcs_urban.bin",
+        "minibeam_em_package_file": "data/beamline/em_unrestricted.bin"
+      },
+      "files": [
+        "data/beamline/cu_elastic_fragments.csv",
+        "data/beamline/cu_elastic_proton.csv",
+        "data/beamline/cu_final_states_proton.bin",
+        "data/beamline/cu_inelastic_rates_ions.csv",
+        "data/beamline/cu_inelastic_rates_proton.csv",
+        "data/beamline/em_unrestricted.bin",
+        "data/beamline/mcs_urban_air.bin",
+        "data/beamline/mcs_urban_cu_fragments.bin",
+        "data/materials/schneider_hu.txt",
+        "data/materials/water.json",
+        "data/medium/em_continuous.bin",
+        "data/medium/mcs_urban.bin",
+        "data/medium/nuclear_elastic_all_ion.bin",
+        "data/medium/nuclear_final_states_proton.bin",
+        "data/medium/nuclear_final_states_secondary.bin",
+        "data/medium/nuclear_inelastic_rates_proton.bin",
+        "data/medium/nuclear_inelastic_rates_secondary.bin",
+        "data/medium/recoil_stopping_total_proton.bin",
+        "data/medium/stopping_water_proton.csv"
+      ]
+    }
+  },
+  "files": {
+    "data/beamline/stopping_air_carbon.csv": {
+      "bytes": 66496
+    },
+    "data/materials/schneider_hu.txt": {
+      "bytes": 37352
+    },
+    "data/medium/em_continuous.bin": {
+      "bytes": 225707600
+    },
+    "data/medium/nuclear_elastic_all_ion.bin": {
+      "bytes": 200299108
+    },
+    "data/medium/nuclear_final_states_carbon.bin": {
+      "bytes": 46254396
+    },
+    "data/medium/nuclear_final_states_secondary.bin": {
+      "bytes": 487366212
+    },
+    "data/medium/nuclear_inelastic_rates_carbon.bin": {
+      "bytes": 2579212
+    },
+    "data/medium/nuclear_inelastic_rates_secondary.bin": {
+      "bytes": 36107784
+    },
+    "data/medium/recoil_stopping_total_carbon.bin": {
+      "bytes": 528040
+    },
+    "data/medium/stopping_water_carbon.csv": {
+      "bytes": 58619
+    },
+    "inputs/rt07575_head/carbon/beam_model.csv": {
+      "bytes": 937
+    },
+    "inputs/rt07575_head/carbon/ct.bin": {
+      "bytes": 36852623
+    },
+    "inputs/rt07575_head/carbon/spots.csv": {
+      "bytes": 22150
+    },
+    "data/beamline/cu_elastic_carbon.csv": {
+      "bytes": 103169208
+    },
+    "data/beamline/cu_elastic_fragments.csv": {
+      "bytes": 306400343
+    },
+    "data/beamline/cu_final_states_carbon.bin": {
+      "bytes": 1164852564
+    },
+    "data/beamline/cu_inelastic_rates_carbon.csv": {
+      "bytes": 146613
+    },
+    "data/beamline/cu_inelastic_rates_ions.csv": {
+      "bytes": 367159
+    },
+    "data/beamline/em_unrestricted.bin": {
+      "bytes": 89150424
+    },
+    "data/beamline/mcs_urban_air.bin": {
+      "bytes": 1071856
+    },
+    "data/beamline/mcs_urban_cu_fragments.bin": {
+      "bytes": 48227248
+    },
+    "data/medium/mcs_urban.bin": {
+      "bytes": 752387952
+    },
+    "inputs/lung_minibeam/ct.bin": {
+      "bytes": 152964248
+    },
+    "data/materials/water.json": {
+      "bytes": 436
+    },
+    "data/medium/mcs_urban_water_carbon_condensed.bin": {
+      "bytes": 89725968
+    },
+    "inputs/water_minibeam/carbon/spots.csv": {
+      "bytes": 57
+    },
+    "data/beamline/stopping_air_proton.csv": {
+      "bytes": 97878
+    },
+    "data/medium/nuclear_final_states_proton.bin": {
+      "bytes": 217479924
+    },
+    "data/medium/nuclear_inelastic_rates_proton.bin": {
+      "bytes": 2579212
+    },
+    "data/medium/recoil_stopping_total_proton.bin": {
+      "bytes": 528040
+    },
+    "data/medium/stopping_water_proton.csv": {
+      "bytes": 61905
+    },
+    "inputs/rt07575_head/proton/beam_model.csv": {
+      "bytes": 1620
+    },
+    "inputs/rt07575_head/proton/ct.bin": {
+      "bytes": 36852623
+    },
+    "inputs/rt07575_head/proton/spots.csv": {
+      "bytes": 27422
+    },
+    "data/beamline/cu_elastic_proton.csv": {
+      "bytes": 21282756
+    },
+    "data/beamline/cu_final_states_proton.bin": {
+      "bytes": 878775520
+    },
+    "data/beamline/cu_inelastic_rates_proton.csv": {
+      "bytes": 95386
+    }
+  },
+  "total_unique_bytes": 4902126891
+}
