@@ -53,7 +53,7 @@ CliState parse_cli(int argc,char** argv) {
         throw std::invalid_argument("Invalid Dij histories, truncation or storage limits");
     return state;
 }
-void print_usage(){std::cout<<"carbon_mc --config examples/<preset>.yaml [--seed N] [--histories N]\n"
-    <<"carbon_mc --config examples/<preset>.yaml --batch-count N --histories-per-batch H --batch-output NEW_DIR\n"
-    <<"carbon_mc --config field.yaml --dij-output NEW_DIR [--histories-per-spot 1000000] [--dij-relative-cutoff 1e-6] [--dij-discarded-fraction 1e-5] [--dij-max-gib 100] [--dij-min-free-gib 20]\n";}
+void print_usage(){std::cout<<"mygo --config examples/<preset>.yaml [--seed N] [--histories N]\n"
+    <<"mygo --config examples/<preset>.yaml --batch-count N --histories-per-batch H --batch-output NEW_DIR\n"
+    <<"mygo --config field.yaml --dij-output NEW_DIR [--histories-per-spot 1000000] [--dij-relative-cutoff 1e-6] [--dij-discarded-fraction 1e-5] [--dij-max-gib 100] [--dij-min-free-gib 20]\n";}
 }

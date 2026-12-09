@@ -12,7 +12,7 @@ This directory provides the end-to-end toolchain for generating column-wise spar
 
 ## Key Concepts
 
-- **Column streaming**: `carbon_mc --dij-output` simulates one independent spot-energy column at a time while reusing the GPU context and loaded physics packages.
+- **Column streaming**: `mygo --dij-output` simulates one independent spot-energy column at a time while reusing the GPU context and loaded physics packages.
 - **Units & ordering**: Each column stores **Gy per incident primary** (including histories stopped in the copper collimator). Input spot CSV row order defines column order; optimization weights do not scale `Dij`, and zero-weight rows are preserved as columns.
 - **Built-in audits**: Energy conservation, physics lookup coverage, and queue overflow audits run before each column is published. `Dij` mode computes dose only (no $\text{LET}_d$).
 
@@ -20,7 +20,7 @@ This directory provides the end-to-end toolchain for generating column-wise spar
 
 ## Prerequisites
 
-- Built MYGO binary (`build/carbon_mc`) with the SYCL runtime environment sourced (see [`docs/BUILDING.md`](../docs/BUILDING.md)).
+- Built MYGO binary (`build/mygo`) with the SYCL runtime environment sourced (see [`docs/BUILDING.md`](../docs/BUILDING.md)).
 - Unpacked physics assets under `$MYGO_ROOT/data/`.
 - Python 3 with `numpy` and `PyYAML` (`pip install numpy pyyaml`).
 - MATLAB (optional, only for loading sparse matrices with `read_maigo_dij.m`).
@@ -78,7 +78,7 @@ Run from a shell where the SYCL / CUDA runtime environment is already sourced:
 ```bash
 python3 tools/run_dij_campaign.py \
   --campaign /path/to/case/run_01/campaign.json \
-  --binary "$MYGO_ROOT/build/carbon_mc" \
+  --binary "$MYGO_ROOT/build/mygo" \
   --histories-per-spot 1000000 \
   --storage-root /path/to/workspace \
   --max-gib 100 \
@@ -93,10 +93,10 @@ python3 tools/run_dij_campaign.py \
 
 ### Running a Single Matrix Directly
 
-You can also invoke `carbon_mc` directly for a single field YAML:
+You can also invoke `mygo` directly for a single field YAML:
 
 ```bash
-./build/carbon_mc \
+./build/mygo \
   --config field.yaml \
   --dij-output /path/to/output_matrix \
   --histories-per-spot 1000000 \

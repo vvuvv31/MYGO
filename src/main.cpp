@@ -11,6 +11,6 @@ int main(int argc,char** argv) {
         carbon::run_session(options);
         return 0;
     } catch(const std::exception& error) {
-        std::cerr<<"carbon_mc: "<<error.what()<<'\n';return 1;
+        std::cerr<<"mygo: "<<error.what()<<'\n';return 1;
     }
 }

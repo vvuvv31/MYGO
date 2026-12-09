@@ -58,10 +58,8 @@ cmake -S . -B build -G Ninja \
   -DCMAKE_CXX_COMPILER=icpx \
   -DCMAKE_CXX_FLAGS="--cuda-path=$CUDA_ROOT" \
   -DCARBON_CUDA_ARCH=sm_75
-cmake --build build --target carbon_mc -j 4
+cmake --build build --target mygo -j 4
 ```
-
-> **Binary name:** The compiled executable is currently named `carbon_mc`; it runs **both** proton and carbon-12 presets.
 
 ### 2. Download Physics Assets
 
@@ -87,7 +85,7 @@ Run from the repository root after restoring your SYCL environment (see [docs/BU
 ```bash
 export CUDA_DISABLE_PTX_JIT=1
 export ONEAPI_DEVICE_SELECTOR=cuda:gpu
-build/carbon_mc --config examples/proton_ct_broadbeam.yaml --histories 10000
+build/mygo --config examples/proton_ct_broadbeam.yaml --histories 10000
 ```
 
 **Single run (Intel Arc):**
@@ -99,13 +97,13 @@ export ONEAPI_DEVICE_SELECTOR=level_zero:gpu
 mkdir -p tmp/arc_run
 sed 's/^device: cuda$/device: intel/' examples/proton_ct_broadbeam.yaml \
   > tmp/arc_run/proton_ct_broadbeam.yaml
-build-intel/carbon_mc --config tmp/arc_run/proton_ct_broadbeam.yaml --histories 10000
+build-intel/mygo --config tmp/arc_run/proton_ct_broadbeam.yaml --histories 10000
 ```
 
 **Continuous multi-batch run:**
 
 ```bash
-build/carbon_mc --config examples/proton_ct_broadbeam.yaml \
+build/mygo --config examples/proton_ct_broadbeam.yaml \
   --batch-count 3 --histories-per-batch 100000 \
   --batch-output out/proton_ct_broadbeam_batches
 ```
@@ -113,7 +111,7 @@ build/carbon_mc --config examples/proton_ct_broadbeam.yaml \
 **Sparse dose-influence matrix (`Dij`) run:**
 
 ```bash
-build/carbon_mc --config field.yaml \
+build/mygo --config field.yaml \
   --dij-output out/field_dij --histories-per-spot 1000000
 ```
 

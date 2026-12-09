@@ -110,8 +110,8 @@ cmake -S . -B build -G Ninja \
   -DCMAKE_CXX_FLAGS="--cuda-path=$CUDA_ROOT" \
   -DCARBON_CUDA_ARCH=sm_75
 
-cmake --build build --target carbon_mc -j 4
-build/carbon_mc --help
+cmake --build build --target mygo -j 4
+build/mygo --help
 ```
 
 ---
@@ -141,8 +141,8 @@ cmake -S . -B build-intel -G Ninja \
   -DCARBON_SYCL_TARGETS=spir64_gen \
   -DCARBON_INTEL_GPU_ARCH=bmg-g21
 
-cmake --build build-intel --target carbon_mc -j 4
-build-intel/carbon_mc --help
+cmake --build build-intel --target mygo -j 4
+build-intel/mygo --help
 ```
 
 ### 3.3 Xe Preemption Timeout (Arc B580 Minibeam Runs)
@@ -193,7 +193,7 @@ The bundle populates `data/` with the physics tables required by all eight relea
 
 ## 6. Runtime Environment Checklist
 
-Restore the toolchain environment in each new shell before launching `carbon_mc`.
+Restore the toolchain environment in each new shell before launching `mygo`.
 
 **NVIDIA CUDA:**
 
