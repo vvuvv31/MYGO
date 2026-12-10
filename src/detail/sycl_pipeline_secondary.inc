@@ -101,10 +101,15 @@
                 const bool finish_tail = !segment_secondaries || resume_active < secondary_tail_threshold;
                 const auto launch_secondary_round = [&](auto production_path_tag,
                                                         auto sec_urban_tag,
+                                                        auto water_broadbeam_tag,
                                                         unsigned active_size) {
                 constexpr bool kProductionSecondaryPath =
                     decltype(production_path_tag)::value;
                 constexpr bool kSecGlobalUrban = decltype(sec_urban_tag)::value;
+                constexpr bool kWaterBroadbeamSecondary =
+                    decltype(water_broadbeam_tag)::value;
+                constexpr bool kAllowSecCt = !kWaterBroadbeamSecondary;
+                constexpr bool kAllowSecLet = !kWaterBroadbeamSecondary;
                 // Dedicated CT minibeams use segmented FE for patient charged
                 // secondaries. Primary and Cu/air workers retain their models;
                 // water and generic medium workers retain their Urban route.
@@ -113,6 +118,7 @@
                 constexpr bool kCarbonCtPointReuse = kProductionSecondaryPath &&
                     std::is_same_v<Pipeline, pipelines::CarbonBroadbeam>;
                 constexpr bool kCachedElasticTotals = kCarbonCtPointReuse ||
+                    kWaterBroadbeamSecondary ||
                     (std::is_same_v<Pipeline,pipelines::CarbonMinibeam>);
                 constexpr unsigned kSliceSegmentSteps = Pipeline::secondary_segment_steps;
                 const auto secondary_kernel =
@@ -132,7 +138,7 @@
                             return static_cast<int>(frag.a);
                         }();
                         if (transport_z <= 0 || transport_a <= 0) return;
-                        const bool score_secondary_let = let_numerator_device &&
+                        const bool score_secondary_let = kAllowSecLet && let_numerator_device &&
                             let_particle_included(let_protons_only, transport_z, transport_a);
 
                         if (frag.energy_MeV <= energy_cutoff_MeV) {
@@ -170,6 +176,7 @@
                                 hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(frag.energy_MeV));
                                 schneider_energy_add_device(
                                     schneider_diag_device,
+                                    schneider_sub_energy_device,
                                     SchneiderDiagSlot::SecondaryDepositedMicroMeV,
                                     frag.energy_MeV);
                                 {
@@ -245,8 +252,11 @@
                         auto unified_secondary_count = [&](int index, std::uint64_t count = 1) {
                             // Zero-increment diagnostics must not touch globals.
                             if (count == 0) return;
-                            atomic_add_relaxed<std::uint64_t>(unified_audit[static_cast<std::size_t>(index) * kUnifiedEmAuditShards + active_pos % kUnifiedEmAuditShards], count);
+                            atomic_add_relaxed<DeviceCounterT>(unified_audit[static_cast<std::size_t>(index) * kUnifiedEmAuditShards + active_pos % kUnifiedEmAuditShards], static_cast<DeviceCounterT>(count));
                         };
+                        std::uint64_t sec_em_audit_steps_pending = 0, sec_em_audit_loss_pending = 0;
+                        float sec_em_audit_loss_mev_pending = 0.0F;
+                        std::uint64_t local_unsupported_steps = 0;
                         float nuclear_tau_remaining = 0.0F;
                         bool nuclear_tau_active = false;
                         std::uint32_t nuclear_tau_rng_step = 0;
@@ -309,6 +319,7 @@
                             }
                             schneider_energy_add_device(
                                 schneider_diag_device,
+                                schneider_sub_energy_device,
                                 SchneiderDiagSlot::UnsupportedProjectileBirthEnergyMicroMeV,
                                 sycl::fmax(0.0F, frag.energy_MeV));
                             // Per-(Z/A) census record for the coverage audit.
@@ -388,6 +399,7 @@
                             float sec_local_density_g_per_cm3 = water_density_g_per_cm3;
                             std::uint8_t sec_ct_material = 2U;
                             bool sec_in_ct = false;
+                            if constexpr (kAllowSecCt) {
                             if ((kProductionSecondaryPath ? true : enable_ct_grid)) {
                                 sec_in_ct = ct_sample(
                                     sec_x, sec_y, sec_z, ct_origin_x, ct_origin_y,
@@ -401,6 +413,7 @@
                             if ((unified_secondary || sec_global_urban) && (kProductionSecondaryPath ? true : enable_ct_grid) && !sec_in_ct) {
                                 unified_secondary_escaped_ct = true;
                                 break;
+                            }
                             }
                             BeamlineEmPoint recoil_loss{};
                             float recoil_sp_at_start=0.f;
@@ -455,6 +468,7 @@
                                 }
                             }
                             CtFaceClampResult sec_face_clamp{sec_step_mm,false,0};
+                            if constexpr (kAllowSecCt) {
                             if (!sec_global_urban && (kProductionSecondaryPath ? true : enable_ct_grid) && sec_in_ct && (kProductionSecondaryPath ? true : ct_secondary_exact_faces)) {
                                 sec_face_clamp = clamp_step_to_ct_faces_exact(
                                     sec_step_mm, sec_x, sec_y, sec_z, sec_dx, sec_dy,
@@ -469,6 +483,7 @@
                                     ct_nz, ct_density_device, ct_material_device,
                                     sec_local_density_g_per_cm3, sec_ct_material,
                                     (kProductionSecondaryPath ? true : ct_skip_homogeneous_face_clamp));
+                            }
                             }
                             // Do not enlarge a real face distance to the legacy
                             // minimum step: that would cross the material again.
@@ -542,32 +557,24 @@
                                 if (proj_idx < 0) {
                                     // Unsupported secondary projectile: explicit
                                     // per-STEP evaluation counter, never a silent
-                                    // zero-rate step. (Generation-ineligible tracks
-                                    // skip nuclear evaluation entirely: stage-C
-                                    // transport without secondary reactions.)
-                                    // Coverage gates use the per-TRACK counter
-                                    // recorded at track start, not this value.
-                                    schneider_diag_increment_device(
-                                        schneider_diag_device,
-                                        SchneiderDiagSlot::UnsupportedProjectileSteps);
+                                    // zero-rate step. Accumulated per track/segment
+                                    // and flushed once to avoid global atomic contention.
+                                    ++local_unsupported_steps;
                                 } else if (schneider_ct_device_ctx.sec_partial_rates != nullptr) {
                                     const std::size_t section_id = (kProductionSecondaryPath ? false : use_unified_water) ? 255U : static_cast<std::size_t>(
                                         sycl::min(static_cast<std::uint32_t>(sec_ct_material), 24U));
                                     ++local_sec_rate_queries;
-                                    // v3: single masked computation drives hazard
-                                    // AND target sampling (same partials, same
-                                    // mask), without an older total/sampler alternative.
                                     {
-                                        // v3: hazard from the masked total at the
-                                        // step-start energy E_h. Target sampling
-                                        // is deferred to the lookup site (post-EM
-                                        // collision energy E_c) so the mask and
-                                        // the package query share one energy.
-                                        // A post-EM empty draw remains a classified null collision.
-                                        const auto sec_masked = schneider_ct_device_ctx.secondary_rates(
-                                            proj_idx, section_id, sec_e_u);
+                                        const float sec_total = [&]() {
+                                            if constexpr (kWaterBroadbeamSecondary) {
+                                                return static_cast<float>(schneider_ct_device_ctx.water_secondary_rates.total_rate(static_cast<std::size_t>(proj_idx), sec_e_u));
+                                            } else {
+                                                return schneider_ct_device_ctx.secondary_total_rate(
+                                                    proj_idx, section_id, sec_e_u);
+                                            }
+                                        }();
                                         const float sec_macro_xs =
-                                            sec_local_density_g_per_cm3 * sec_masked.total;
+                                            sec_local_density_g_per_cm3 * sec_total;
                                         schneider_hazard_total_rate = sec_macro_xs;
                                         macro_inelastic = sec_macro_xs;
                                     }
@@ -666,10 +673,12 @@
                                 if(!draw.valid){
                                     record_unified_em_failure(unified_failure_count,unified_failure_records,40+static_cast<int>(draw.failure_stage),unified_secondary_state.section,transport_z,transport_a,sec_e,sec_local_density_g_per_cm3,sec_step_mm);
                                     unified_secondary_count(0);break;}
-                                dE=draw.loss;unified_secondary_count(2);
-                                unified_secondary_count(3,static_cast<std::uint64_t>(draw.loss*1e6f));
+                                dE=draw.loss;++sec_em_audit_steps_pending;
+                                if(unified_audit_loss_mev!=nullptr) sec_em_audit_loss_mev_pending+=draw.loss;
+                                else sec_em_audit_loss_pending+=static_cast<std::uint64_t>(draw.loss*1e6f);
                             }
                             const auto post_em_e = sycl::fmax(0.0F, sec_e - dE);
+                            if constexpr (kAllowSecLet) {
                             if (score_secondary_let &&
                                 letd_estimator == LetdEstimator::ElectronicStoppingPower) {
                                 // Pre-step position/direction identify the segment's
@@ -691,6 +700,7 @@
                                         v, stopping, sec_step_mm);
                                 }
                             }
+                            }
                             auto post_em_x = sec_x + collision_input_dx * sec_step_mm;
                             auto post_em_y = sec_y + collision_input_dy * sec_step_mm;
                             auto post_em_z = sec_z + collision_input_dz * sec_step_mm;
@@ -702,10 +712,12 @@
                                      sec_z+sec_urban_proposal.direction.z*g+sec_urban_scattering.displacement_mm.z});
                                 post_em_x=end.x;post_em_y=end.y;post_em_z=end.z;
                             }
+                            if constexpr (kAllowSecCt) {
                             if (!sec_global_urban && (kProductionSecondaryPath ? true : ct_secondary_exact_faces) && sec_face_clamp.hit_face && !secondary_inelastic && !secondary_elastic) {
                                 const auto endpoint=ct_finish_exact_face_step(sec_face_clamp,sec_step_mm,
                                     {sec_x,sec_y,sec_z},{collision_input_dx,collision_input_dy,collision_input_dz});
                                 post_em_x=endpoint[0];post_em_y=endpoint[1];post_em_z=endpoint[2];
+                            }
                             }
 
                             // Independent continuous optical-depth audit.  The
@@ -726,9 +738,10 @@
                             // endpoint z, or credit this loss at a nuclear vertex.
                             // Commit once here before a replay can update sec_x/y/z
                             // or break; the legacy dE commits below are suppressed.
-                            const bool source_voxel_continuous_loss =
+                            const bool source_voxel_continuous_loss = kAllowSecCt &&
                                 (sec_global_urban || ((kProductionSecondaryPath ? true : ct_secondary_exact_faces) && (kProductionSecondaryPath ? true : enable_ct_grid) && sec_in_ct)) && (kProductionSecondaryPath ? true : enable_voxel_scoring);
                             int continuous_step_voxel = -1;
+                            if constexpr (kAllowSecCt || sec_global_urban) {
                             if (source_voxel_continuous_loss) {
                                 const int nx=voxel_bins_x;
                                 const int ny=voxel_bins_y;
@@ -751,11 +764,14 @@
                                 if (sx>=0 && sy>=0 && sz>=0 && sx<nx && sy<ny && sz<nz) {
                                     continuous_step_voxel=(sz*ny+sy)*nx+sx;
                                     atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[continuous_step_voxel], static_cast<DoseAtomicT>(dE));
+                                    if constexpr (kAllowSecLet) {
                                     if (score_secondary_let &&
                                         letd_estimator == LetdEstimator::EnergyDeposition)
                                         score_deposition_let(let_numerator_device, let_denominator_device,
                                             continuous_step_voxel, dE, sec_step_mm);
+                                    }
                                 }
+                            }
                             }
                             if (secondary_inelastic) {
                                 sec_e = post_em_e;
@@ -775,8 +791,20 @@
                                             transport_z, transport_a);
                                     const std::size_t section_c = (kProductionSecondaryPath ? false : use_unified_water) ? 255U : static_cast<std::size_t>(
                                         sycl::min(static_cast<std::uint32_t>(sec_ct_material), 24U));
-                                    const auto sec_masked_c = schneider_ct_device_ctx.secondary_rates(
-                                        proj_idx_c, section_c, sec_e_c);
+                                    const auto sec_masked_c = [&]() {
+                                        if constexpr (kWaterBroadbeamSecondary) {
+                                            const auto wr = schneider_ct_device_ctx.water_secondary_rates.evaluate(static_cast<std::size_t>(proj_idx_c), sec_e_c);
+                                            SecondaryMaskedRates out{};
+                                            for (std::size_t t = 0; t < 13; ++t) {
+                                                out.partials[t] = static_cast<float>(wr.partials[t]);
+                                                out.total += out.partials[t];
+                                            }
+                                            return out;
+                                        } else {
+                                            return schneider_ct_device_ctx.secondary_rates(
+                                                proj_idx_c, section_c, sec_e_c);
+                                        }
+                                    }();
                                     // Same tag-14 draw as the legacy site (same
                                     // step counter: sec_steps increments after
                                     // the lookup); only the energy moves E_h ->
@@ -847,11 +875,13 @@
                                 }
                                 // Score once at the continuous-dose voxel before
                                 // any nuclear replay adds vertex-local energy.
+                                if constexpr (kAllowSecLet) {
                                 if (!source_voxel_continuous_loss && cur_voxel >= 0 &&
                                     score_secondary_let &&
                                     letd_estimator == LetdEstimator::EnergyDeposition)
                                     score_deposition_let(let_numerator_device, let_denominator_device,
                                         cur_voxel, dE, sec_step_mm);
+                                }
                                 if (cur_voxel != pending_sec_voxel || secondary_inelastic) {
                                     if (pending_sec_voxel_MeV > 0.0F && pending_sec_voxel >= 0 && pending_sec_voxel < static_cast<int>(number_of_voxels)) {
                                         atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[pending_sec_voxel], static_cast<DoseAtomicT>(pending_sec_voxel_MeV));
@@ -933,6 +963,7 @@
                                             hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(local_deposit + dE));
                                             schneider_energy_add_device(
                                                 schneider_diag_device,
+                                                schneider_sub_energy_device,
                                                 SchneiderDiagSlot::SecondaryDepositedMicroMeV,
                                                 local_deposit + dE);
                                             if (source_voxel_continuous_loss) {
@@ -1079,6 +1110,7 @@
                                                     hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(product.kinetic_energy_MeV));
                                                     schneider_energy_add_device(
                                                         schneider_diag_device,
+                                                        schneider_sub_energy_device,
                                                         SchneiderDiagSlot::SecondaryDepositedMicroMeV,
                                                         product.kinetic_energy_MeV);
                                                     grid_deposit_split_sharded_device(hist_energy_ledger_device, frag.parent_history,
@@ -1148,6 +1180,7 @@
                                             hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(dE));
                                             schneider_energy_add_device(
                                                 schneider_diag_device,
+                                                schneider_sub_energy_device,
                                                 SchneiderDiagSlot::SecondaryDepositedMicroMeV, dE);
                                             grid_deposit_split_sharded_device(hist_energy_ledger_device, frag.parent_history,
                                                 (kProductionSecondaryPath ? true : enable_voxel_scoring) && (source_voxel_continuous_loss ? continuous_step_voxel>=0 : miss_voxel>=0),
@@ -1208,7 +1241,7 @@
                             }
                             if (hist_energy_ledger_device != nullptr) {
                                 sec_dep_pending_MeV += dE;
-                                if (dE > 0.0F)
+                                if (schneider_sub_energy_device == nullptr && dE > 0.0F)
                                     sec_diag_dep_pending_uMeV += static_cast<std::uint64_t>(static_cast<DeviceReal>(dE) * DeviceReal(1.0e6));
                                 if (sycl::isfinite(dE) && dE > 0.0F) {
                                     if (source_voxel_continuous_loss ? continuous_step_voxel>=0 : com_voxel>=0) sec_grid_in_pending_MeV += dE;
@@ -1342,7 +1375,7 @@
                                     }
                                     hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(recoil));
                                     grid_deposit_split_sharded_device(hist_energy_ledger_device, frag.parent_history,inside,recoil);
-                                    schneider_energy_add_device(schneider_diag_device,SchneiderDiagSlot::SecondaryDepositedMicroMeV,recoil);
+                                    schneider_energy_add_device(schneider_diag_device,schneider_sub_energy_device,SchneiderDiagSlot::SecondaryDepositedMicroMeV,recoil);
                                     ion_species_energy_add_device(ion_species_energy_device,ledger_species_idx,3U,recoil);
                                     if(inside)ion_species_energy_add_device(ion_species_energy_device,ledger_species_idx,4U,recoil);
                                 }
@@ -1354,10 +1387,27 @@
                         }
 
                         {
+                            if (sec_em_audit_steps_pending != 0U)
+                                unified_secondary_count(2, sec_em_audit_steps_pending);
+                            if (unified_audit_loss_mev != nullptr) {
+                                if (sec_em_audit_loss_mev_pending > 0.0F)
+                                    atomic_add_relaxed<float>(unified_audit_loss_mev[active_pos % kUnifiedEmAuditShards], sec_em_audit_loss_mev_pending);
+                            } else if (sec_em_audit_loss_pending != 0U) {
+                                unified_secondary_count(3, sec_em_audit_loss_pending);
+                            }
+                            if (local_unsupported_steps != 0U)
+                                schneider_diag_add_device(schneider_diag_device, SchneiderDiagSlot::UnsupportedProjectileSteps, local_unsupported_steps);
+                            sec_em_audit_steps_pending = 0; sec_em_audit_loss_pending = 0;
+                            sec_em_audit_loss_mev_pending = 0.0F; local_unsupported_steps = 0;
                             if (sec_dep_pending_MeV != 0.0F) hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(sec_dep_pending_MeV));
-                            if (sec_diag_dep_pending_uMeV != 0U)
+                            if (schneider_sub_energy_device != nullptr) {
+                                if (sec_dep_pending_MeV > 0.0F)
+                                    schneider_energy_add_device(schneider_diag_device, schneider_sub_energy_device,
+                                        SchneiderDiagSlot::SecondaryDepositedMicroMeV, sec_dep_pending_MeV);
+                            } else if (sec_diag_dep_pending_uMeV != 0U) {
                                 schneider_diag_add_device(schneider_diag_device,
                                     SchneiderDiagSlot::SecondaryDepositedMicroMeV, sec_diag_dep_pending_uMeV);
+                            }
                             if (sec_grid_in_pending_MeV != 0.0F)
                                 hist_energy_add_device(hist_energy_ledger_device, kHistGridDepositedIn, frag.parent_history, sec_grid_in_pending_MeV);
                             if (sec_grid_out_pending_MeV != 0.0F)
@@ -1451,6 +1501,7 @@
                                     hist_energy_add_device(hist_energy_ledger_device, kHistEscaped, frag.parent_history, static_cast<DeviceReal>(sec_e));
                                     schneider_energy_add_device(
                                         schneider_diag_device,
+                                        schneider_sub_energy_device,
                                         SchneiderDiagSlot::SecondaryEscapedMicroMeV, sec_e);
                                 }
                             } else if (!unified_secondary_escaped_ct && sec_z >= 0.0F && sec_z < phantom_length_mm) {
@@ -1507,6 +1558,7 @@
                                     hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(sec_e));
                                     schneider_energy_add_device(
                                         schneider_diag_device,
+                                        schneider_sub_energy_device,
                                         SchneiderDiagSlot::SecondaryDepositedMicroMeV, sec_e);
                                     grid_deposit_split_sharded_device(hist_energy_ledger_device, frag.parent_history,
                                         sec_terminal_scored, sec_e);
@@ -1523,6 +1575,7 @@
                                 hist_energy_add_device(hist_energy_ledger_device, kHistEscaped, frag.parent_history, static_cast<DeviceReal>(sec_e));
                                 schneider_energy_add_device(
                                     schneider_diag_device,
+                                    schneider_sub_energy_device,
                                     SchneiderDiagSlot::SecondaryEscapedMicroMeV, sec_e);
                                 }
                             }
@@ -1545,23 +1598,29 @@
                                         };
                 return resident_launch(std::type_identity<SecondaryTransportKernel<
                                                                  Pipeline, kProductionSecondaryPath,
-                                                                 BroadBeam, kSecGlobalUrban>>{},
+                                                                 BroadBeam, kSecGlobalUrban,
+                                                                 kWaterBroadbeamSecondary>>{},
                     sycl::range<1>(active_size), secondary_kernel);
                 };
                 auto round_event = [&]() {
                     if constexpr(BroadBeam &&
+                        (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam>)) {
+                        if(broadbeam_water_secondary_specialize)
+                            return launch_secondary_round(std::false_type{}, std::false_type{}, std::true_type{}, resume_active);
+                    }
+                    if constexpr(BroadBeam &&
                         (std::is_same_v<Pipeline, pipelines::CarbonBroadbeam>)) {
                         if(broadbeam_ct_secondary_specialize)
-                            return launch_secondary_round(std::true_type{}, std::false_type{}, resume_active);
+                            return launch_secondary_round(std::true_type{}, std::false_type{}, std::false_type{}, resume_active);
                     }
                     if constexpr (!BroadBeam) {
                         constexpr bool kMinibeamFe =
                             (std::is_same_v<Pipeline, pipelines::ProtonMinibeam> ||
                              std::is_same_v<Pipeline, pipelines::CarbonMinibeam>);
                         if (global_urban && !(kMinibeamFe && enable_ct_grid))
-                            return launch_secondary_round(std::false_type{}, std::true_type{}, resume_active);
+                            return launch_secondary_round(std::false_type{}, std::true_type{}, std::false_type{}, resume_active);
                     }
-                    return launch_secondary_round(std::false_type{}, std::false_type{}, resume_active);
+                    return launch_secondary_round(std::false_type{}, std::false_type{}, std::false_type{}, resume_active);
                 }();
                 round_event.wait_and_throw();
                 const double round_seconds = event_duration_seconds(round_event);
@@ -1579,9 +1638,8 @@
                 queue.parallel_for(sycl::nd_range<1>(resume_groups*256,256),[=](sycl::nd_item<1> it){
                     const auto i=it.get_global_linear_id();const unsigned flag=i<resume_active?keep[i]:0;
                     const auto rank=sycl::exclusive_scan_over_group(it.get_group(),flag,sycl::plus<unsigned>());
-                    const auto count=sycl::reduce_over_group(it.get_group(),flag,sycl::plus<unsigned>());
                     if(i<resume_active)ranks[i]=rank;
-                    if(it.get_local_linear_id()==0)block_counts[it.get_group_linear_id()]=count;
+                    if(it.get_local_linear_id()==255)block_counts[it.get_group_linear_id()]=rank+flag;
                 });
 
                     queue.single_task([=](){unsigned sum=0;for(unsigned i=0;i<resume_groups;++i){block_offsets[i]=sum;sum+=block_counts[i];}*active_count=sum;});

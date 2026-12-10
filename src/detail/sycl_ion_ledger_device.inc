@@ -1,8 +1,8 @@
 
 inline void ion_counter_increment_device(
-    std::uint64_t* diagnostics, const std::uint32_t slot) noexcept {
+    DeviceCounterT* diagnostics, const std::uint32_t slot) noexcept {
     if (diagnostics == nullptr) return;
-    sycl::atomic_ref<std::uint64_t, sycl::memory_order::relaxed,
+    sycl::atomic_ref<DeviceCounterT, sycl::memory_order::relaxed,
                      sycl::memory_scope::device,
                      sycl::access::address_space::global_space>
         counter(diagnostics[slot]);
@@ -103,18 +103,19 @@ inline void hist_energy_add_device(
 }
 
 inline void hist_count_add_device(
-    std::uint64_t* ledger, const std::uint32_t slot, const std::uint64_t shard_key,
+    DeviceCounterT* ledger, const std::uint32_t slot, const std::uint64_t shard_key,
     const std::uint64_t value) noexcept {
     if (ledger == nullptr || value == 0U) return;
     const std::size_t idx = static_cast<std::size_t>(slot) * kHistoryLedgerShards +
                             static_cast<std::size_t>(shard_key & (kHistoryLedgerShards - 1));
-    sycl::atomic_ref<std::uint64_t, sycl::memory_order::relaxed,
+    sycl::atomic_ref<DeviceCounterT, sycl::memory_order::relaxed,
                      sycl::memory_scope::device,
-                     sycl::access::address_space::global_space>(ledger[idx]).fetch_add(value);
+                     sycl::access::address_space::global_space>(ledger[idx])
+        .fetch_add(static_cast<DeviceCounterT>(value));
 }
 
 inline void ion_species_terminal_increment_device(
-    std::uint64_t* counters, const int species, const std::uint32_t reason) noexcept {
+    DeviceCounterT* counters, const int species, const std::uint32_t reason) noexcept {
     constexpr auto species_count =
         static_cast<std::uint32_t>(IonSpeciesLedgerSchema::species_count);
     constexpr auto reason_count =

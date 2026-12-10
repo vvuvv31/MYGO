@@ -31,7 +31,7 @@
     }
 
     std::array<DeviceReal, kHistEnergySlotCount * kHistoryEnergyShards> hist_energy_host{};
-    std::array<std::uint64_t, kHistCountSlotCount * kHistoryLedgerShards> hist_count_host{};
+    std::array<DeviceCounterT, kHistCountSlotCount * kHistoryLedgerShards> hist_count_host{};
     copy_into(hist_energy_ledger_device, hist_energy_host);
     copy_into(hist_count_ledger_device, hist_count_host);
 
@@ -44,27 +44,31 @@
 
     auto urban_counts_host = uses_urban_package ? copy_vec(urban_step_counts, 2 * urban_species_host.size()) : std::vector<std::uint64_t>{};
 
-    std::array<std::uint64_t, kUnifiedEmAuditCounters * kUnifiedEmAuditShards> shard_audit{};
+    std::array<DeviceCounterT, kUnifiedEmAuditCounters * kUnifiedEmAuditShards> shard_audit{};
     copy_into(unified_audit, shard_audit);
+    std::array<float, kUnifiedEmAuditShards> shard_audit_loss_mev{};
+    if (unified_audit_loss_mev != nullptr) copy_into(unified_audit_loss_mev, shard_audit_loss_mev);
 
-    std::uint64_t schneider_inelastic_host = 0;
+    DeviceCounterT schneider_inelastic_host = 0;
     if (schneider_inelastic_device != nullptr) queue.copy(schneider_inelastic_device, &schneider_inelastic_host, 1);
-    std::array<std::uint64_t, primary_terminal::count> terminal_counts_host{};
+    std::array<DeviceCounterT, primary_terminal::count> terminal_counts_host{};
     copy_into(primary_terminal_counts_device, terminal_counts_host);
 
     std::array<float, kIonSpeciesEnergySlots> ion_species_energy_host{};
-    std::array<std::uint64_t, kIonSpeciesTerminalSlots> ion_species_terminal_host{};
+    std::array<DeviceCounterT, kIonSpeciesTerminalSlots> ion_species_terminal_host{};
     copy_into(ion_species_energy_device, ion_species_energy_host);
     copy_into(ion_species_terminal_device, ion_species_terminal_host);
 
-    std::array<std::uint64_t, kSchneiderDiagSlots> schneider_diag_host{};
+    std::array<DeviceCounterT, kSchneiderDiagSlots> schneider_diag_host{};
     static_assert(kSchneiderDiagSlots == static_cast<std::size_t>(SchneiderDiagSlot::Count),
                   "Schneider host mirror must match the device schema");
     std::array<float, 12> schneider_float_host{};
     static_assert(12 == static_cast<std::size_t>(SchneiderFloatSlot::Count),
                   "Schneider float mirror must match the device schema");
+    std::array<float, 3> schneider_sub_energy_host{};
     copy_into(schneider_diag_device, schneider_diag_host);
     copy_into(schneider_float_device, schneider_float_host);
+    if (schneider_sub_energy_device != nullptr) copy_into(schneider_sub_energy_device, schneider_sub_energy_host);
     std::array<std::uint32_t, 2> schneider_miss_counts_host{0, 0};
     std::array<std::uint32_t, 2> schneider_track_counts_host{0, 0};
     copy_into(schneider_miss_count_device, schneider_miss_counts_host);
@@ -161,6 +165,12 @@
         for (unsigned shard = 0; shard < kUnifiedEmAuditShards; ++shard)
             for (unsigned counter = 0; counter < kUnifiedEmAuditCounters; ++counter)
                 audit[counter] += shard_audit[static_cast<std::size_t>(counter) * kUnifiedEmAuditShards + shard];
+        if (unified_audit_loss_mev != nullptr) {
+            double total_mev = 0.0;
+            for (unsigned shard = 0; shard < kUnifiedEmAuditShards; ++shard)
+                total_mev += shard_audit_loss_mev[shard];
+            audit[3] = static_cast<std::uint64_t>(total_mev * 1.0e6);
+        }
         std::cout << "[unified-em-audit]";
         for (auto count : audit) std::cout << " " << count;
         std::cout << "\n";
@@ -457,7 +467,9 @@
     }
     result.in_grid_deposited_energy_MeV = sum_hist_energy(kHistGridDepositedIn);
     result.outside_grid_deposited_energy_MeV = sum_hist_energy(kHistGridDepositedOut);
-    result.ion_species_terminal_reason_counts = ion_species_terminal_host;
+    for (std::size_t i = 0; i < kIonSpeciesTerminalSlots; ++i) {
+        result.ion_species_terminal_reason_counts[i] = static_cast<std::uint64_t>(ion_species_terminal_host[i]);
+    }
 
     // Aggregate the flat Schneider device schema into named diagnostics.
     {
@@ -515,16 +527,19 @@
         // fields were historically always zero (never assigned); on the
         // Schneider path they now accumulate every secondary deposit/escape
         // at the same sites as the per-history arrays.
-        result.secondary_deposited_energy_MeV =
-            static_cast<double>(slot(SchneiderDiagSlot::SecondaryDepositedMicroMeV)) * 1.0e-6;
-        result.secondary_escaped_energy_MeV =
-            static_cast<double>(slot(SchneiderDiagSlot::SecondaryEscapedMicroMeV)) * 1.0e-6;
+        result.secondary_deposited_energy_MeV = schneider_sub_energy_device != nullptr
+            ? static_cast<double>(schneider_sub_energy_host[0])
+            : static_cast<double>(slot(SchneiderDiagSlot::SecondaryDepositedMicroMeV)) * 1.0e-6;
+        result.secondary_escaped_energy_MeV = schneider_sub_energy_device != nullptr
+            ? static_cast<double>(schneider_sub_energy_host[1])
+            : static_cast<double>(slot(SchneiderDiagSlot::SecondaryEscapedMicroMeV)) * 1.0e-6;
         sch.be6_topas_compat_kills = slot(SchneiderDiagSlot::Be6TopasCompatKills);
         sch.unsupported_projectile_steps = slot(SchneiderDiagSlot::UnsupportedProjectileSteps);
         sch.unsupported_projectile_tracks = slot(SchneiderDiagSlot::UnsupportedProjectileTracks);
         sch.unsupported_be6_tracks = slot(SchneiderDiagSlot::UnsupportedBe6Tracks);
-        sch.unsupported_projectile_birth_energy_MeV =
-            static_cast<double>(slot(SchneiderDiagSlot::UnsupportedProjectileBirthEnergyMicroMeV)) * 1.0e-6;
+        sch.unsupported_projectile_birth_energy_MeV = schneider_sub_energy_device != nullptr
+            ? static_cast<double>(schneider_sub_energy_host[2])
+            : static_cast<double>(slot(SchneiderDiagSlot::UnsupportedProjectileBirthEnergyMicroMeV)) * 1.0e-6;
         // Dropped counts come from the log-count buffers (device-side
         // overflow tallies), not the diag slots (unused for these two).
         sch.miss_log_dropped = schneider_miss_counts_host[1];

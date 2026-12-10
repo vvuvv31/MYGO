@@ -81,7 +81,7 @@ struct PrimaryMediumEntryState {
 };
 static_assert(sizeof(PrimaryMediumEntryState) == 64);
 
-template<class Pipeline, bool ProductionPath = false, bool BroadBeam = false, bool SecGlobalUrban = false>
+template<class Pipeline, bool ProductionPath = false, bool BroadBeam = false, bool SecGlobalUrban = false, bool WaterBroadbeam = false>
 class SecondaryTransportKernel;
 
 #include "detail/sycl_dose_atomic.inc"
@@ -706,19 +706,19 @@ using carbon::detail::DeviceMemoryTracker;
 
 // Independent Schneider-CT nuclear diagnostics (named schema, NOT the
 // CINEL02 water array). All increments are relaxed device atomics.
-inline void schneider_diag_add_device(std::uint64_t* diag, SchneiderDiagSlot slot,
+inline void schneider_diag_add_device(DeviceCounterT* diag, SchneiderDiagSlot slot,
                                       std::uint64_t value) {
     if (diag == nullptr || value == 0) {
         return;
     }
-    sycl::atomic_ref<std::uint64_t, sycl::memory_order::relaxed,
+    sycl::atomic_ref<DeviceCounterT, sycl::memory_order::relaxed,
                      sycl::memory_scope::device,
                      sycl::access::address_space::global_space>
         ref(diag[static_cast<std::uint32_t>(slot)]);
-    ref.fetch_add(value);
+    ref.fetch_add(static_cast<DeviceCounterT>(value));
 }
 
-inline void schneider_diag_increment_device(std::uint64_t* diag, SchneiderDiagSlot slot) {
+inline void schneider_diag_increment_device(DeviceCounterT* diag, SchneiderDiagSlot slot) {
     schneider_diag_add_device(diag, slot, 1U);
 }
 
@@ -732,9 +732,26 @@ inline void schneider_float_add_device(float* floats, SchneiderFloatSlot slot, f
     ref.fetch_add(value);
 }
 
-inline void schneider_energy_add_device(std::uint64_t* diag, SchneiderDiagSlot slot,
-                                          float value_MeV) {
-    if (diag == nullptr || !(value_MeV > 0.0F)) {
+inline void schneider_energy_add_device(DeviceCounterT* diag, float* sub_energy,
+                                        SchneiderDiagSlot slot,
+                                        float value_MeV) {
+    if (!(value_MeV > 0.0F)) {
+        return;
+    }
+#if defined(MYGO_ADAPTIVECPP_METAL)
+    (void)diag;
+    if (sub_energy == nullptr) return;
+    std::uint32_t idx = 0U;
+    if (slot == SchneiderDiagSlot::SecondaryDepositedMicroMeV) idx = 0U;
+    else if (slot == SchneiderDiagSlot::SecondaryEscapedMicroMeV) idx = 1U;
+    else if (slot == SchneiderDiagSlot::UnsupportedProjectileBirthEnergyMicroMeV) idx = 2U;
+    else return;
+    sycl::atomic_ref<float, sycl::memory_order::relaxed, sycl::memory_scope::device,
+                     sycl::access::address_space::global_space>(sub_energy[idx])
+        .fetch_add(value_MeV);
+#else
+    (void)sub_energy;
+    if (diag == nullptr) {
         return;
     }
     const auto fixed =
@@ -747,6 +764,7 @@ inline void schneider_energy_add_device(std::uint64_t* diag, SchneiderDiagSlot s
                      sycl::access::address_space::global_space>
         ref(diag[static_cast<std::uint32_t>(slot)]);
     ref.fetch_add(fixed);
+#endif
 }
 
 inline void schneider_float_max_device(float* floats, SchneiderFloatSlot slot, float value) {
@@ -1061,7 +1079,7 @@ inline void handle_copper_fragment_inelastic_device(
 // incident_energy_MeV is the parent kinetic energy at the vertex; domain
 // misses itemize it under OutOfDomainEnergy, all other lookup failures
 // under LookupFailureEnergy (never silently inside untracked).
-inline void schneider_record_lookup_device(std::uint64_t* diag, float* floats,
+inline void schneider_record_lookup_device(DeviceCounterT* diag, float* floats,
                                            bool is_primary,
                                            const Cinel03LookupResult& result,
                                            float incident_energy_MeV) {
@@ -1201,9 +1219,15 @@ float cuda_clock_warmup(sycl::queue& queue, DeviceMemoryTracker& tracker) {
         auto* domains = upload(d_name.c_str(), rates.domains());
 #endif
         if (!partials || !domains) throw std::bad_alloc();
+        std::uint32_t active_mask = 0U;
+        for (std::size_t p = 0; p < view.projectiles; ++p)
+            for (std::size_t t = 0; t < 13; ++t)
+                if (rates.domains()[p * 13 + t].supported)
+                    active_mask |= (1U << t);
         return MaterialNuclearRateViewT<DeviceReal>{
             partials, domains, view.projectiles, view.energies,
-            static_cast<DeviceReal>(view.minimum), static_cast<DeviceReal>(view.step)};
+            static_cast<DeviceReal>(view.minimum), static_cast<DeviceReal>(view.step),
+            active_mask};
     };
 
     std::filesystem::path primary_rate_file = config.ct_schneider_primary_rate_file;

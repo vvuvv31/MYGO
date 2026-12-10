@@ -132,8 +132,9 @@
         static_cast<std::size_t>(SchneiderDiagSlot::Count);
     constexpr std::size_t kSchneiderFloatSlots =
         static_cast<std::size_t>(SchneiderFloatSlot::Count);
-    std::uint64_t* schneider_diag_device = nullptr;
+    DeviceCounterT* schneider_diag_device = nullptr;
     float* schneider_float_device = nullptr;
+    float* schneider_sub_energy_device = nullptr;
     // Bounded per-record logs (Schneider CT only). Capacities are generous
     // for full-shard runs (50k needs ~10^2 entries); overflow is counted,
     // never silently wrapped.
@@ -151,7 +152,7 @@
     constexpr std::size_t kIonSpeciesTerminalSlots =
         IonSpeciesLedgerSchema::species_count *
         IonSpeciesLedgerSchema::terminal_reason_count;
-    std::uint64_t* ion_species_terminal_device = nullptr;
+    DeviceCounterT* ion_species_terminal_device = nullptr;
 
     // Read-only species ledger is mode-independent: secondary EM transport
     // records per-species deposited/escaped energy unconditionally on device
@@ -159,7 +160,7 @@
     // CINEL03 framework. No physics effect:
     // ledger writes are isolated atomics into dedicated buffers.
     ion_species_energy_device = alloc_scratch_zeroed.template operator()<float>("ion_sp_en", kIonSpeciesEnergySlots);
-    ion_species_terminal_device = alloc_scratch_zeroed.template operator()<std::uint64_t>("ion_sp_term", kIonSpeciesTerminalSlots);
+    ion_species_terminal_device = alloc_scratch_zeroed.template operator()<DeviceCounterT>("ion_sp_term", kIonSpeciesTerminalSlots);
 
     // Explicit in-grid/outside-grid deposited-energy sinks (global MeV).
     // Every site crediting deposited ledgers splits the same amount here
@@ -189,7 +190,8 @@
     UnifiedEmFailureRecord* unified_failure_records=nullptr;
     UnifiedEmRecord* unified_records=nullptr;
     UnifiedEmNode* unified_nodes=nullptr;
-    std::uint64_t* unified_audit=nullptr;
+    DeviceCounterT* unified_audit=nullptr;
+    float* unified_audit_loss_mev=nullptr;
 
     const bool global_urban=!BroadBeam && config.multiple_scattering_model=="urban_v2";
     std::cout << "[medium-mcs] primary=" << config.primary_medium_scattering_model()
@@ -393,8 +395,12 @@
         std::cout << "[medium-em] full Universal/Ion loss; unrestricted variance; range-based step; no delta-moment sidecar\n";
         unified_failure_count = alloc_scratch_zeroed.template operator()<unsigned>("uem_fail_cnt", 1);
         unified_failure_records = alloc_scratch.template operator()<UnifiedEmFailureRecord>("uem_fail_rec", 16);
-        unified_audit = alloc_scratch_zeroed.template operator()<std::uint64_t>(
+        unified_audit = alloc_scratch_zeroed.template operator()<DeviceCounterT>(
             "uem_audit", kUnifiedEmAuditCounters * kUnifiedEmAuditShards);
+#if defined(MYGO_ADAPTIVECPP_METAL)
+        unified_audit_loss_mev = alloc_scratch_zeroed.template operator()<float>(
+            "uem_audit_loss_mev", kUnifiedEmAuditShards);
+#endif
         unified_energy_index = (resident && resident->contains("energy_index"))
             ? resident->template get<unsigned>("energy_index")
             : upload_table(resident, "energy_index", build_unified_em_index(package));
@@ -649,8 +655,8 @@
         elastic_audit = alloc_scratch_zeroed.template operator()<std::uint32_t>("el_audit", 12);
         elastic_energy = alloc_scratch_zeroed.template operator()<float>("el_energy", 3);
         all_elastic={e,r,a,m,static_cast<std::uint32_t>(bank.energies.size()),bank.nq};
-        if constexpr(std::is_same_v<Pipeline,pipelines::CarbonBroadbeam> || std::is_same_v<Pipeline,pipelines::CarbonMinibeam>) {
-          if(enable_ct_grid) {
+        if constexpr(std::is_same_v<Pipeline,pipelines::CarbonBroadbeam> || std::is_same_v<Pipeline,pipelines::CarbonMinibeam> || std::is_same_v<Pipeline,pipelines::ProtonBroadbeam>) {
+          if(enable_ct_grid || (std::is_same_v<Pipeline,pipelines::ProtonBroadbeam> && use_unified_water)) {
             if (all_elastic_resident && all_elastic_resident->contains("species_totals")) {
                 all_elastic.species_totals = all_elastic_resident->get<float>("species_totals");
             } else {
@@ -665,7 +671,7 @@
           }
         }
         if constexpr(std::is_same_v<Pipeline,pipelines::ProtonBroadbeam> || std::is_same_v<Pipeline,pipelines::ProtonMinibeam>) {
-          if (enable_ct_grid) {
+          if (enable_ct_grid || use_unified_water) {
             if (all_elastic_resident && all_elastic_resident->contains("primary_totals")) {
                 all_elastic.primary_totals = all_elastic_resident->get<float>("primary_totals");
             } else {
@@ -918,8 +924,11 @@
                   << " misses=" << schneider_host_cache->misses << "\n";
     }
     if (schneider_ct_device_ctx.uses_cinel03()) {
-        schneider_diag_device = alloc_scratch_zeroed.template operator()<std::uint64_t>("sch_diag", kSchneiderDiagSlots);
+        schneider_diag_device = alloc_scratch_zeroed.template operator()<DeviceCounterT>("sch_diag", kSchneiderDiagSlots);
         schneider_float_device = alloc_scratch_zeroed.template operator()<float>("sch_float", kSchneiderFloatSlots);
+#if defined(MYGO_ADAPTIVECPP_METAL)
+        schneider_sub_energy_device = alloc_scratch_zeroed.template operator()<float>("sch_sub_en", 3);
+#endif
         schneider_miss_device = alloc_scratch.template operator()<SchneiderMissRecord>("schneider_miss", kSchneiderMissLogCap);
         schneider_track_log_device = alloc_scratch.template operator()<SchneiderUnsupportedTrack>("schneider_track", kSchneiderTrackLogCap);
         // [0] = written count, [1] = dropped (over-capacity) count.
@@ -982,7 +991,7 @@
     auto* hist_energy_ledger_device =
         alloc_scratch_zeroed.template operator()<DeviceReal>("hist_en_ledger", kHistEnergySlotCount * kHistoryEnergyShards);
     auto* hist_count_ledger_device =
-        alloc_scratch_zeroed.template operator()<std::uint64_t>("hist_cnt_ledger", kHistCountSlotCount * kHistoryLedgerShards);
+        alloc_scratch_zeroed.template operator()<DeviceCounterT>("hist_cnt_ledger", kHistCountSlotCount * kHistoryLedgerShards);
     auto* minibeam_event_counts_device = (!BroadBeam && config.enable_minibeam)
         ? alloc_scratch_zeroed.template operator()<std::uint64_t>("mb_event_cnt", minibeam_event_counter_count) : nullptr;
     const bool enable_minibeam_fragment_miss_joint =
@@ -1000,9 +1009,9 @@
     auto* minibeam_fragment_miss_joint_depth_device = alloc_miss_joint("cu_miss_dep");
     auto* minibeam_fragment_miss_joint_remaining_device = alloc_miss_joint("cu_miss_rem");
     auto* schneider_inelastic_device =
-        use_schneider_primary_xs ? alloc_scratch_zeroed.template operator()<std::uint64_t>("sch_inel", 1) : nullptr;
+        use_schneider_primary_xs ? alloc_scratch_zeroed.template operator()<DeviceCounterT>("sch_inel", 1) : nullptr;
     auto* primary_terminal_counts_device =
-        alloc_scratch_zeroed.template operator()<std::uint64_t>("prim_term_cnt", primary_terminal::count);
+        alloc_scratch_zeroed.template operator()<DeviceCounterT>("prim_term_cnt", primary_terminal::count);
 
     const std::size_t max_secondaries = config.secondary_queue_capacity;
     const bool need_secondary_buffers = enable_inelastic;
@@ -1209,18 +1218,30 @@
     std::cout << "[input-cache] hits=" << inputs.hits-input_hits_before
               << " misses=" << inputs.misses-input_misses_before << "\n";
     runtime_setup.finish();
-    // Fold eligible CT configurations into dedicated ion kernels.
-    // Other configurations keep generic stage 6.
+    // Fold eligible CT and water configurations into dedicated ion kernels.
+    // Other configurations keep generic stage 6/7.
     bool broadbeam_ct_primary_specialize=false,broadbeam_ct_secondary_specialize=false;
-    // Prove the fixed CT proton configuration before specializing.
+    bool broadbeam_water_primary_specialize=false,broadbeam_water_secondary_specialize=false;
+    // Prove the fixed CT or water proton configuration before specializing.
     if constexpr (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam>) {
         broadbeam_ct_primary_specialize = enable_ct_grid && !use_unified_water &&
             enable_voxel_scoring && enable_multiple_scattering && enable_inelastic &&
             use_schneider_primary_xs &&
             primary_atomic_number==1 && primary_mass_number==1 && inverse_mass_number==1.0F &&
             nonion_primary_package_safe;
+        broadbeam_water_primary_specialize = !enable_ct_grid && use_unified_water &&
+            enable_voxel_scoring && enable_multiple_scattering && enable_inelastic &&
+            use_schneider_primary_xs && primary_fermi_eyges && !let_numerator_device &&
+            primary_spot_count==0 && !enable_tps_source && !enable_emittance_source &&
+            primary_atomic_number==1 && primary_mass_number==1 && inverse_mass_number==1.0F &&
+            nonion_primary_package_safe;
+        broadbeam_water_secondary_specialize = !enable_ct_grid && use_unified_water &&
+            enable_voxel_scoring && enable_inelastic && !let_numerator_device;
         std::cout << "[proton-ct-local-electron-specialize] enabled="
                   << broadbeam_ct_primary_specialize << "\n";
+        std::cout << "[proton-water-specialize] primary="
+                  << broadbeam_water_primary_specialize << " secondary="
+                  << broadbeam_water_secondary_specialize << "\n";
     }
 
     if constexpr (std::is_same_v<Pipeline, pipelines::CarbonBroadbeam>) {

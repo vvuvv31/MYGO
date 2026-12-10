@@ -13,6 +13,7 @@
                 // coordinates/energy below and never repeats pre-block air.
                 const PrimarySpotBatchEntry* spot = nullptr;
                 std::uint64_t rng_history = global_history;
+                if constexpr (!kLocalProtonWaterPath) {
                 if (primary_spot_count > 0) {
                     std::size_t lower = 0;
                     std::size_t upper = primary_spot_count;
@@ -26,6 +27,7 @@
                     }
                     spot = primary_spots_device + lower;
                     rng_history = global_history - spot->history_begin;
+                }
                 }
                 const auto spot_seed = spot != nullptr ? spot->random_seed : random_seed;
                 const auto spot_initial_energy_MeV =
@@ -62,7 +64,7 @@
                                  (2.0F * rng::uniform01(spot_seed, rng_history, 0, 34) - 1.0F);
                     local_y_mm = flat_source_half_width_y_mm *
                                  (2.0F * rng::uniform01(spot_seed, rng_history, 0, 35) - 1.0F);
-                } else if (enable_emittance_source) {
+                } else if constexpr (!kLocalProtonWaterPath) if (enable_emittance_source) {
                     const auto u0 = sycl::fmax(
                         rng::uniform01(spot_seed, rng_history, 0, 30), 1.0e-12F);
                     const auto u1 = rng::uniform01(spot_seed, rng_history, 0, 31);
@@ -135,6 +137,7 @@
                     direction_z *= inv_n;
                 }
 
+                if constexpr (!BroadBeam) {
                 beamline_frame.to_local(position_x_mm,position_y_mm,position_z_mm,
                                         direction_x,direction_y,direction_z);
                 float beamline_air_loss_MeV = 0.0F;
@@ -681,6 +684,8 @@
 
                 beamline_frame.to_patient(position_x_mm,position_y_mm,position_z_mm,
                                           direction_x,direction_y,direction_z);
+                } // if constexpr (!BroadBeam)
+                if constexpr (!kLocalProtonWaterPath) {
                 if (enable_tps_source) {
                     auto t_enter = 0.0F;
                     auto t_exit = 1.0e30F;
@@ -725,6 +730,14 @@
                         position_y_mm += entry * direction_y;
                         position_z_mm += entry * direction_z;
                     }
+                } else {
+                    if (position_z_mm < 0.0F && sycl::fabs(direction_z) > 1.0e-8F) {
+                        const auto t_plane = -position_z_mm / direction_z;
+                        position_x_mm += t_plane * direction_x;
+                        position_y_mm += t_plane * direction_y;
+                        position_z_mm = 0.0F;
+                    }
+                }
                 } else {
                     if (position_z_mm < 0.0F && sycl::fabs(direction_z) > 1.0e-8F) {
                         const auto t_plane = -position_z_mm / direction_z;

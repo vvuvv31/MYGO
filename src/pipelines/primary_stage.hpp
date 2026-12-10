@@ -24,12 +24,16 @@ inline constexpr int minibeam_ct_begin = 19;
 inline constexpr int minibeam_ct_resume = 20;
 inline constexpr int proton_ct_shared_cell_begin = 21;
 inline constexpr int proton_ct_shared_cell_resume = 22;
+inline constexpr int proton_water = 23;
 
 // Stage predicates describe launch/checkpoint ownership. Keep these mappings
 // here so the transport body does not reconstruct them from overlapping flags.
 constexpr bool is_proton_ct(int stage) noexcept {
     return stage == proton_ct || stage == proton_ct_shared_cell_begin ||
            stage == proton_ct_shared_cell_resume;
+}
+constexpr bool is_proton_water(int stage) noexcept {
+    return stage == proton_water;
 }
 constexpr bool is_carbon_ct(int stage) noexcept {
     return stage == carbon_ct || stage == carbon_ct_shared_cell;
@@ -48,6 +52,7 @@ constexpr bool is_resume(int stage) noexcept {
 constexpr int transport_body(int stage, bool broadbeam) noexcept {
     if (is_continuation(stage) && !broadbeam) return medium;
     if (stage == beamline_queued_children) return beamline;
+    if (is_proton_water(stage)) return full_transport_nonion;
     if (is_proton_ct(stage) || is_carbon_ct(stage)) return full_transport;
     return stage;
 }

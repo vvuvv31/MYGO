@@ -293,23 +293,28 @@
                  std::is_same_v<Pipeline, pipelines::CarbonMinibeam>);
             constexpr bool kSharedCtCell = primary_stage::uses_shared_ct_cell(kKernelStage);
             constexpr bool kLocalProtonCtPath = primary_stage::is_proton_ct(kKernelStage);
+            constexpr bool kLocalProtonWaterPath = primary_stage::is_proton_water(kKernelStage);
             constexpr bool kLocalCarbonCtPath = primary_stage::is_carbon_ct(kKernelStage);
             constexpr bool kSpecializedCtPath = kLocalProtonCtPath || kLocalCarbonCtPath;
             constexpr bool kPrimaryElasticTotals =
-                kLocalProtonCtPath ||
+                kLocalProtonCtPath || kLocalProtonWaterPath ||
                 (kMinibeamCtCache && std::is_same_v<Pipeline, pipelines::ProtonMinibeam>);
             constexpr bool kSpeciesElasticTotals =
                 kLocalCarbonCtPath ||
                 (kMinibeamCtCache && std::is_same_v<Pipeline, pipelines::CarbonMinibeam>);
             constexpr bool kBroadBeamCtPath = kSpecializedCtPath;
             // Fold the host-checked projectile (proton / C12).
-            constexpr int kFoldZ = kLocalProtonCtPath ? 1 : kLocalCarbonCtPath ? 6 : 0;
-            constexpr int kFoldA = kLocalProtonCtPath ? 1 : kLocalCarbonCtPath ? 12 : 0;
+            constexpr int kFoldZ = (kLocalProtonCtPath || kLocalProtonWaterPath) ? 1 : kLocalCarbonCtPath ? 6 : 0;
+            constexpr int kFoldA = (kLocalProtonCtPath || kLocalProtonWaterPath) ? 1 : kLocalCarbonCtPath ? 12 : 0;
             static_assert(!kBroadBeamCtPath || BroadBeam);
+            static_assert(!kLocalProtonWaterPath || BroadBeam);
             constexpr bool kContinuation = primary_stage::is_continuation(kKernelStage);
             constexpr bool kResume = primary_stage::is_resume(kKernelStage);
             constexpr int kPrimaryStage = primary_stage::transport_body(kKernelStage, BroadBeam);
             constexpr bool kUniformWaterPrimaryPath = decltype(uniform_water_path_tag)::value;
+            constexpr bool kAllowUrban = kUniformWaterPrimaryPath || !BroadBeam;
+            constexpr bool kAllowCt = !kUniformWaterPrimaryPath && !kLocalProtonWaterPath;
+            constexpr bool kAllowLet = !kLocalProtonWaterPath;
             // Host eligibility requires global Urban for every split beamline.
             // Downstream CT material handling must not select upstream physics.
             constexpr bool kUrbanBeamlinePath =
@@ -339,12 +344,12 @@
                 // Constexpr-selected values remove unused physics branches;
                 // the host eligibility test proves their runtime equivalence.
                 const auto global_urban = (BroadBeam ? false : ct_runtime_global_urban);
-                const auto enable_ct_grid = kBroadBeamCtPath ? true : ct_runtime_enable_ct_grid;
-                const auto use_unified_water = kBroadBeamCtPath ? false : ct_runtime_use_unified_water;
-                const auto enable_voxel_scoring = kBroadBeamCtPath ? true : ct_runtime_enable_voxel_scoring;
-                const auto enable_multiple_scattering = kBroadBeamCtPath ? true : ct_runtime_enable_multiple_scattering;
-                const auto enable_inelastic = kBroadBeamCtPath ? true : ct_runtime_enable_inelastic;
-                const auto use_schneider_primary_xs = kBroadBeamCtPath ? true : ct_runtime_use_schneider_primary_xs;
+                const auto enable_ct_grid = kBroadBeamCtPath ? true : (kLocalProtonWaterPath ? false : ct_runtime_enable_ct_grid);
+                const auto use_unified_water = kBroadBeamCtPath ? false : (kLocalProtonWaterPath ? true : ct_runtime_use_unified_water);
+                const auto enable_voxel_scoring = (kBroadBeamCtPath || kLocalProtonWaterPath) ? true : ct_runtime_enable_voxel_scoring;
+                const auto enable_multiple_scattering = (kBroadBeamCtPath || kLocalProtonWaterPath) ? true : ct_runtime_enable_multiple_scattering;
+                const auto enable_inelastic = (kBroadBeamCtPath || kLocalProtonWaterPath) ? true : ct_runtime_enable_inelastic;
+                const auto use_schneider_primary_xs = (kBroadBeamCtPath || kLocalProtonWaterPath) ? true : ct_runtime_use_schneider_primary_xs;
                 const auto primary_atomic_number = (kFoldZ ? kFoldZ : ct_runtime_primary_atomic_number);
                 const auto primary_mass_number = (kFoldA ? kFoldA : ct_runtime_primary_mass_number);
                 const auto inverse_mass_number = (kFoldA ? 1.0F / static_cast<float>(kFoldA) : ct_runtime_inverse_mass_number);
@@ -475,11 +480,17 @@
                     if(unified_primary_state.tables)unified_primary_state.tables=&unified_device;
                 }
                 std::uint64_t em_audit_steps_pending=0, em_audit_loss_pending=0;
+                float em_audit_loss_mev_pending=0.0F;
                 auto flush_em_audit=[&]() {
-                    using AuditRef=sycl::atomic_ref<std::uint64_t,sycl::memory_order::relaxed,sycl::memory_scope::device,sycl::access::address_space::global_space>;
-                    if(em_audit_steps_pending)AuditRef(unified_audit[1*kUnifiedEmAuditShards+lane%kUnifiedEmAuditShards]).fetch_add(em_audit_steps_pending);
-                    if(em_audit_loss_pending)AuditRef(unified_audit[3*kUnifiedEmAuditShards+lane%kUnifiedEmAuditShards]).fetch_add(em_audit_loss_pending);
-                    em_audit_steps_pending=0;em_audit_loss_pending=0;
+                    using AuditRef=sycl::atomic_ref<DeviceCounterT,sycl::memory_order::relaxed,sycl::memory_scope::device,sycl::access::address_space::global_space>;
+                    if(em_audit_steps_pending)AuditRef(unified_audit[1*kUnifiedEmAuditShards+lane%kUnifiedEmAuditShards]).fetch_add(static_cast<DeviceCounterT>(em_audit_steps_pending));
+                    if(unified_audit_loss_mev!=nullptr){
+                        if(em_audit_loss_mev_pending>0.0F)
+                            atomic_add_relaxed<float>(unified_audit_loss_mev[lane%kUnifiedEmAuditShards], em_audit_loss_mev_pending);
+                    } else if(em_audit_loss_pending){
+                        AuditRef(unified_audit[3*kUnifiedEmAuditShards+lane%kUnifiedEmAuditShards]).fetch_add(static_cast<DeviceCounterT>(em_audit_loss_pending));
+                    }
+                    em_audit_steps_pending=0;em_audit_loss_pending=0;em_audit_loss_mev_pending=0.0F;
                 };
                 unsigned segment_iterations=0;
                 const std::uint32_t max_primary_steps = maximum_primary_steps;
@@ -522,10 +533,12 @@
                     const auto escaped_z =
                         position_z_mm < 0.0F || position_z_mm >= phantom_length_mm;
                     if (escaped_z) break;
+                    if constexpr (kAllowUrban) {
                     if((kUniformWaterPrimaryPath || global_urban) && !((!kUniformWaterPrimaryPath && enable_ct_grid)) &&
                        urban_global_outside_water({position_x_mm,position_y_mm,position_z_mm},
                            {direction_x,direction_y,direction_z},urban_water_half_width_mm,phantom_length_mm)) {
                         water_urban_escaped_geometry=true;break;
+                    }
                     }
 
                     const auto absolute_direction_z = sycl::fabs(direction_z);
@@ -567,6 +580,7 @@
                             0, sycl::min(voxel_y, static_cast<int>(voxel_bins_y) - 1));
                     }
 
+                    if constexpr (kAllowUrban) {
                     if((kUniformWaterPrimaryPath || global_urban)) {
                         const auto scored=urban_voxel_cell({position_x_mm,position_y_mm,position_z_mm},
                             {direction_x,direction_y,direction_z},{voxel_min_x_mm,voxel_min_y_mm,0},
@@ -574,6 +588,7 @@
                             {voxel_size_x_mm,voxel_size_y_mm,depth_bin_width_mm},voxel_bins_x,voxel_bins_y,number_of_bins);
                         primary_score_cell_valid = scored.valid;
                         if(scored.valid){voxel_x=scored.ix;voxel_y=scored.iy;bin=scored.iz;}
+                    }
                     }
                     const auto voxel_index = static_cast<std::size_t>(bin) * voxel_plane_size +
                                              static_cast<std::size_t>(voxel_y) * voxel_bins_x +
@@ -588,6 +603,7 @@
                     std::uint8_t ct_material = 2;
                     auto in_ct = false;
                     std::size_t ct_material_index=0;
+                    if constexpr (kAllowCt) {
                     if (((!kUniformWaterPrimaryPath && enable_ct_grid))) {
                         float ct_rho = water_density_g_per_cm3;
                         if constexpr (kSharedCtCell) {
@@ -615,6 +631,7 @@
                         unified_primary_escaped_ct=true;
                         break;
                     }
+                    }
 
                     float step_mm = 0.0F;
                     UnifiedEmPointStep unified_primary_pre;
@@ -628,7 +645,7 @@
                     auto unified_count=[&](int index,std::uint64_t count=1){
                         if(count==0)return; // zero-increment diagnostics must not touch globals
                         {
-                                sycl::atomic_ref<std::uint64_t,sycl::memory_order::relaxed,sycl::memory_scope::device,sycl::access::address_space::global_space> a(unified_audit[static_cast<std::size_t>(index)*kUnifiedEmAuditShards+lane%kUnifiedEmAuditShards]);a.fetch_add(count);
+                                sycl::atomic_ref<DeviceCounterT,sycl::memory_order::relaxed,sycl::memory_scope::device,sycl::access::address_space::global_space> a(unified_audit[static_cast<std::size_t>(index)*kUnifiedEmAuditShards+lane%kUnifiedEmAuditShards]);a.fetch_add(static_cast<DeviceCounterT>(count));
                             }
                     };
                     {
@@ -671,6 +688,7 @@
                         }
                     }
                     CtFaceClampResult ct_clamp_res{step_mm, false, 0};
+                    if constexpr (kAllowCt) {
                     if (!(kUniformWaterPrimaryPath || global_urban) && ((!kUniformWaterPrimaryPath && enable_ct_grid)) && in_ct) {
                         ct_clamp_res = clamp_step_to_ct_faces_exact(
                             step_mm, position_x_mm, position_y_mm, position_z_mm,
@@ -679,12 +697,14 @@
                             ct_spacing_z, ct_nx, ct_ny, ct_nz);
                         step_mm = ct_clamp_res.step_mm;
                     }
+                    }
 
                     UrbanGlobalProposal global_urban_proposal{};
                     UrbanPlaneProposal condensed_plane{};
                     bool condensed_prepared=false;
                     CorrelatedScatteringStep global_urban_scattering{};
                     int global_urban_material=-1;
+                    if constexpr (kAllowUrban) {
                     if((kUniformWaterPrimaryPath || global_urban)) {
                         const auto cell=in_ct?urban_voxel_cell(
                             {position_x_mm,position_y_mm,position_z_mm},{direction_x,direction_y,direction_z},
@@ -719,6 +739,7 @@
                         }
                         step_mm=global_urban_proposal.true_path;
                     }
+                    }
                     float accepted_loss_path_mm = step_mm;
                     bool urban_range_limited = false;
                     bool inelastic_this_step = false;
@@ -734,8 +755,13 @@
                                 // SCHNRATE v3 masked partials also drive target
                                 // selection. Convert the mass-specific total to
                                 // a macroscopic hazard (mm^-1) using density once.
-                                const float mass_rate = schneider_ct_device_ctx.primary_rates(
-                                    section_id, cur_e_u).total;
+                                const float mass_rate = [&]() {
+                                    if constexpr (kLocalProtonWaterPath) {
+                                        return static_cast<float>(schneider_ct_device_ctx.water_primary_rates.total_rate(0, cur_e_u));
+                                    } else {
+                                        return schneider_ct_device_ctx.primary_total_rate(section_id, cur_e_u);
+                                    }
+                                }();
                                 // Density enters exactly once, in the total
                                 // hazard; target fractions from the sampler CDF
                                 // are density-independent.
@@ -809,7 +835,7 @@
                                         schneider_diag_device,
                                         SchneiderDiagSlot::PrimaryHazards);
                                     if (schneider_inelastic_device != nullptr) {
-                                        atomic_add_relaxed<std::uint64_t>(*schneider_inelastic_device, 1U);
+                                        atomic_add_relaxed<DeviceCounterT>(*schneider_inelastic_device, 1U);
                                     }
 
                                     inelastic_this_step = true;
@@ -831,6 +857,7 @@
                         }
                         accepted_loss_path_mm=global_urban_proposal.true_path;
                     }
+                    if constexpr (kAllowUrban) {
                     if((kUniformWaterPrimaryPath || global_urban)) {
                         global_urban_scattering=condensed_plane_finalize(global_urban_proposal,condensed_plane,accepted_loss_path_mm,
                             spot_seed,rng_history,steps);
@@ -848,6 +875,7 @@
                         }
                         step_mm=global_urban_scattering.final_geom_path_mm;
                         urban_range_limited=global_urban_scattering.range_terminal;
+                    }
                     }
                     // Diagnostic only: CT face clamping above guarantees the
                     // segment stays in its starting CT voxel. Do not score a
@@ -878,7 +906,8 @@
                                 draw.variance, draw.tmax);
                             unified_count(0);break;}
                         deposited_MeV=draw.loss;++em_audit_steps_pending;
-                        em_audit_loss_pending+=static_cast<std::uint64_t>(draw.loss*1e6f);
+                        if(unified_audit_loss_mev!=nullptr) em_audit_loss_mev_pending+=draw.loss;
+                        else em_audit_loss_pending+=static_cast<std::uint64_t>(draw.loss*1e6f);
                     }
                     if (enable_minibeam) {
                         deposited_MeV = sycl::fmin(
@@ -886,6 +915,7 @@
                             deposited_MeV);
                     }
                     auto local_voxel_deposit_MeV = deposited_MeV;
+                    if constexpr (kAllowLet) {
                     if (let_numerator_device && letd_estimator == LetdEstimator::EnergyDeposition) {
                         // Reuse the dose scorer's step voxel, including its face
                         // ownership, rather than locating the same step again.
@@ -906,6 +936,7 @@
                                 v, unified_primary_state.point().unrestricted_electronic_stopping(energy_MeV),
                                 accepted_loss_path_mm);
                         }
+                    }
                     }
                     if (bin != pending_primary_bin) {
                         if (pending_primary_depth_MeV > 0.0F) {
@@ -960,6 +991,7 @@
                         // Urban has already sampled the accepted step; reuse
                         // that endpoint. The FE branch samples its own endpoint
                         // only when the primary is not on the Urban route.
+                        if constexpr (kAllowUrban) {
                         if((kUniformWaterPrimaryPath || global_urban)) {
                             direction_x=global_urban_scattering.direction.x;
                             direction_y=global_urban_scattering.direction.y;
@@ -988,6 +1020,26 @@
                             water_scattering_displacement =
                                 correlated.displacement_mm;
                         }
+                        } else if (primary_fermi_eyges) {
+                            const auto correlated =
+                                ion_fermi_eyges_transport_step(
+                                    Direction3F{direction_x, direction_y,
+                                                direction_z},
+                                    energy_MeV, primary_atomic_number,
+                                    primary_mass_number, deposited_MeV, step_mm,
+                                    c12_fermi_eyges_max_segment_mm,
+                                    local_density_g_per_cm3,
+                                    radiation_length_g_per_cm2, spot_seed,
+                                    rng_history,
+                                    static_cast<std::uint64_t>(steps), 40U,
+                                    primary_fe_mass_per_u);
+
+                            direction_x = correlated.direction.x;
+                            direction_y = correlated.direction.y;
+                            direction_z = correlated.direction.z;
+                            water_scattering_displacement =
+                                correlated.displacement_mm;
+                        }
                     }
 
                     position_x_mm += seg_dir_x * step_mm +
@@ -996,6 +1048,7 @@
                         water_scattering_displacement.y;
                     position_z_mm += seg_dir_z * step_mm +
                         water_scattering_displacement.z;
+                    if constexpr (kAllowUrban) {
                     if((kUniformWaterPrimaryPath || global_urban)) {
                         global_urban_boundary=global_urban_scattering.boundary_crossed;
                         const auto p=urban_voxel_snap_endpoint(global_urban_proposal.cell,step_mm,
@@ -1005,7 +1058,9 @@
                             position_y_mm=condensed_plane.endpoint.y;position_z_mm=condensed_plane.endpoint.z;}
 
                     }
+                    }
 
+                    if constexpr (kAllowCt) {
                     if (!(kUniformWaterPrimaryPath || global_urban) && ((!kUniformWaterPrimaryPath && enable_ct_grid)) && in_ct && ct_clamp_res.hit_face && !inelastic_this_step && !ct_elastic_this_step) {
                         if ((ct_clamp_res.axis_mask & 1) != 0 && sycl::fabs(seg_dir_x) > 1.0e-6F) {
                             const float fx = (position_x_mm - ct_origin_x) / ct_spacing_x;
@@ -1025,6 +1080,7 @@
                             const float b_z = ct_origin_z + static_cast<float>(face_z) * ct_spacing_z;
                             position_z_mm = sycl::nextafter(b_z, seg_dir_z > 0.0F ? 1.0e30F : -1.0e30F);
                         }
+                    }
                     }
 
                     if (!(kUniformWaterPrimaryPath || global_urban) && absolute_direction_z >= 1.0e-6F) {
@@ -1151,8 +1207,20 @@
                         // UnsupportedTargets.
                         int target_z = 0;
                         {
-                            const auto masked = schneider_ct_device_ctx.primary_rates(
-                                interaction_section, cur_primary_e_u);
+                            const auto masked = [&]() {
+                                if constexpr (kLocalProtonWaterPath) {
+                                    const auto wr = schneider_ct_device_ctx.water_primary_rates.evaluate(0, cur_primary_e_u);
+                                    SchneiderMaskedRates out{};
+                                    for (std::size_t t = 0; t < 13; ++t) {
+                                        out.partials[t] = static_cast<float>(wr.partials[t]);
+                                        out.total += out.partials[t];
+                                    }
+                                    return out;
+                                } else {
+                                    return schneider_ct_device_ctx.primary_rates(
+                                        interaction_section, cur_primary_e_u);
+                                }
+                            }();
                             target_z = sample_masked_schneider_target_device(
                                 masked.partials, u_target);
                             {
@@ -1198,8 +1266,13 @@
                             // Log the current SCHNRATE v3 masked total at this
                             // vertex energy, converting to mm^-1 with density
                             // once. This query does not alter the live clock.
-                            const float primary_miss_macro = interaction_density *
-                                schneider_ct_device_ctx.primary_rates(interaction_section, cur_primary_e_u).total;
+                            const float primary_miss_macro = interaction_density * [&]() {
+                                if constexpr (kLocalProtonWaterPath) {
+                                    return static_cast<float>(schneider_ct_device_ctx.water_primary_rates.total_rate(0, cur_primary_e_u));
+                                } else {
+                                    return schneider_ct_device_ctx.primary_total_rate(interaction_section, cur_primary_e_u);
+                                }
+                            }();
                             schneider_log_miss_device(
                                 schneider_miss_device, schneider_miss_count_device,
                                 kSchneiderMissLogCap, true,
@@ -1375,7 +1448,7 @@
                         if (untracked_MeV > 0.0F) hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, global_history, static_cast<DeviceReal>(untracked_MeV));
 
                         if (primary_terminal_counts_device != nullptr) {
-                            atomic_add_relaxed<std::uint64_t>(primary_terminal_counts_device[ primary_terminal::inelastic], 1U);
+                            atomic_add_relaxed<DeviceCounterT>(primary_terminal_counts_device[ primary_terminal::inelastic], 1U);
                         }
                         energy_MeV = 0.0F;
                         break;
@@ -1428,16 +1501,16 @@
                     hist_energy_add_device(hist_energy_ledger_device, kHistCutoffStopped, global_history, static_cast<DeviceReal>(cutoff_energy_MeV));
 
                     if (primary_terminal_counts_device != nullptr) {
-                        atomic_add_relaxed<std::uint64_t>(primary_terminal_counts_device[ primary_terminal::stopped], 1U);
+                        atomic_add_relaxed<DeviceCounterT>(primary_terminal_counts_device[ primary_terminal::stopped], 1U);
                     }
                     energy_MeV = 0.0F;
                 } else if (energy_MeV > 0.0F && !inside_phantom) {
                     if (primary_terminal_counts_device != nullptr) {
-                        atomic_add_relaxed<std::uint64_t>(primary_terminal_counts_device[ primary_terminal::escaped_ct], 1U);
+                        atomic_add_relaxed<DeviceCounterT>(primary_terminal_counts_device[ primary_terminal::escaped_ct], 1U);
                     }
                 } else if (!primary_inelastic_occurred) {
                     if (primary_terminal_counts_device != nullptr) {
-                        atomic_add_relaxed<std::uint64_t>(primary_terminal_counts_device[ primary_terminal::other], 1U);
+                        atomic_add_relaxed<DeviceCounterT>(primary_terminal_counts_device[ primary_terminal::other], 1U);
                     }
                     if (energy_MeV > 0.0F) {
                         hist_energy_add_device(hist_energy_ledger_device, kHistOtherTerminal, global_history, static_cast<DeviceReal>(energy_MeV));
@@ -1515,6 +1588,10 @@
         const auto dispatch_primary_chunk = [&]() {
             if constexpr (BroadBeam) {
                 if constexpr (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam>) {
+                    if (broadbeam_water_primary_specialize)
+                        return launch_primary_chunk(
+                            std::false_type{},
+                            std::integral_constant<int, primary_stage::proton_water>{});
                     if (broadbeam_ct_primary_specialize && primary_shared_ct_cell)
                         return launch_continuation(
                             std::integral_constant<int,

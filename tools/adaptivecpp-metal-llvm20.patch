@@ -1,11 +1,11 @@
 diff --git a/src/compiler/llvm-to-backend/metal/Emitter.cpp b/src/compiler/llvm-to-backend/metal/Emitter.cpp
-index 2108f3e..79dfb10 100644
+index 2108f3e..7363a13 100644
 --- a/src/compiler/llvm-to-backend/metal/Emitter.cpp
 +++ b/src/compiler/llvm-to-backend/metal/Emitter.cpp
 @@ -254,6 +254,26 @@ device uint* constant __acpp_sscp_metal_atomic64_lock_base [[buffer(2)]];
    emitIntrinsicHelpers();
    emitGlobalConstants();
-
+ 
 +  os << R"__(
 +inline bool __acpp_metal_fpclass_f32(float value, uint mask) {
 +  uint bits = as_type<uint>(value);
@@ -28,20 +28,25 @@ index 2108f3e..79dfb10 100644
 +
    auto callGraph = buildCallGraph();
    auto sortedFunctions = topologicalSort(callGraph);
-
-@@ -489,7 +509,7 @@ bool MetalEmitter::emitSignature(Function& F) {
-
+ 
+@@ -489,7 +509,12 @@ bool MetalEmitter::emitSignature(Function& F) {
+ 
    bool useArgStruct = isKernel && F.arg_size() > opt.maxArgsForFlatMode;
    if (isKernel) {
 -    os << "[[kernel]] ";
-+    os << "[[kernel]] __attribute__((optnone)) ";
++    const char* optnone_env = std::getenv("ACPP_METAL_OPTNONE");
++    if (optnone_env && optnone_env[0] == '1') {
++      os << "[[kernel]] __attribute__((optnone)) ";
++    } else {
++      os << "[[kernel]] ";
++    }
    }
-
+ 
    std::string returnType = isKernel ? "void" : mapType(F.getReturnType());
-@@ -686,6 +706,23 @@ bool MetalEmitter::emitNode(const Node& node, int level) {
+@@ -686,6 +711,23 @@ bool MetalEmitter::emitNode(const Node& node, int level) {
    return success;
  }
-
+ 
 +// Structuring the control flow can introduce PHIs whose only possible
 +// values are null or undefined. They can feed a pointer in any address space.
 +static bool isNullOrUndefPointer(const Value* value,
@@ -62,7 +67,7 @@ index 2108f3e..79dfb10 100644
  bool MetalEmitter::emitBasicBlock(const BasicBlock* BB, int level) {
    const Instruction *TI = BB->getTerminator();
    bool success = true;
-@@ -704,7 +741,11 @@ bool MetalEmitter::emitBasicBlock(const BasicBlock* BB, int level) {
+@@ -704,7 +746,11 @@ bool MetalEmitter::emitBasicBlock(const BasicBlock* BB, int level) {
      if (it != phiIncomingFromBlock.end()) {
        const Value *V = it->second;
        if (!isa<UndefValue>(V) && !isa<PoisonValue>(V)) {
@@ -75,9 +80,9 @@ index 2108f3e..79dfb10 100644
        } else {
          os << indent(level) << valueName(PHI) << "_in = /* undef */ 0;\n";
        }
-@@ -1318,6 +1359,14 @@ bool MetalEmitter::emitCallInstruction(const CallInst* CI, const std::string& na
+@@ -1318,6 +1364,14 @@ bool MetalEmitter::emitCallInstruction(const CallInst* CI, const std::string& na
    }
-
+ 
    std::string calleeName = callee->getName().str();
 +  // These intrinsics can survive the final LLVM optimization pipeline.
 +  if (calleeName == "llvm.assume")
@@ -87,28 +92,124 @@ index 2108f3e..79dfb10 100644
 +  if (calleeName == "llvm.is.fpclass.f32")
 +    calleeName = "__acpp_metal_fpclass_f32";
 +
-
+ 
    if (calleeName.find("__acpp_sscp_metal") == 0) {
      return emitMetalInlineCall(CI, name, level);
+diff --git a/src/runtime/metal/metal_code_object.cpp b/src/runtime/metal/metal_code_object.cpp
+index b9f76f1..0adcece 100644
+--- a/src/runtime/metal/metal_code_object.cpp
++++ b/src/runtime/metal/metal_code_object.cpp
+@@ -33,7 +33,7 @@ result build_metal_library_from_source(MTL::Library*& library,
+ 
+   NS::SharedPtr<MTL::CompileOptions> options = NS::TransferPtr(MTL::CompileOptions::alloc()->init());
+   options->setLanguageVersion(MTL::LanguageVersion4_0);
+-  options->setOptimizationLevel(MTL::LibraryOptimizationLevel::LibraryOptimizationLevelSize);
++  options->setOptimizationLevel(MTL::LibraryOptimizationLevel::LibraryOptimizationLevelDefault);
+ 
+   NS::String* sourceString = NS::String::string(source.c_str(),
+                                                 NS::UTF8StringEncoding);
 diff --git a/src/runtime/metal/metal_queue.cpp b/src/runtime/metal/metal_queue.cpp
-index 1bbdb77..ac99e22 100644
+index 1bbdb77..2e86f7d 100644
 --- a/src/runtime/metal/metal_queue.cpp
 +++ b/src/runtime/metal/metal_queue.cpp
-@@ -138,10 +138,15 @@ result launch_kernel_from_library(
+@@ -18,6 +18,7 @@
+ #include "hipSYCL/common/debug.hpp"
+ 
+ #include <Metal/Metal.hpp>
++#include <unordered_map>
+ #include <utility>
+ 
+ #undef nil
+@@ -126,27 +127,75 @@ result launch_kernel_from_library(
    }
-
-   NS::Error* error = nullptr;
+ 
+   auto entry = std::string(kernel_name);
+-  // Get the kernel function from library
+-  NS::String* function_name = NS::String::string(entry.c_str(), NS::UTF8StringEncoding);
+-
+-  NS::SharedPtr<MTL::Function> function = NS::TransferPtr(library->newFunction(function_name));
+-
+-  if (!function) {
+-    return make_error(__acpp_here(),
+-                      error_info{"metal: Could not find kernel function: " +
+-                                 std::string(kernel_name)});
++  const NS::UInteger max_threads = group_size.size();
++
++  struct PipelineCacheKey {
++    MTL::Library* library;
++    std::string entry;
++    NS::UInteger max_threads;
++    bool operator==(const PipelineCacheKey& other) const {
++      return library == other.library && max_threads == other.max_threads && entry == other.entry;
++    }
++  };
++  struct PipelineCacheKeyHash {
++    std::size_t operator()(const PipelineCacheKey& k) const {
++      std::size_t h = std::hash<const void*>{}(k.library);
++      h ^= std::hash<std::string>{}(k.entry) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
++      h ^= std::hash<NS::UInteger>{}(k.max_threads) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
++      return h;
++    }
++  };
++  struct CachedPipeline {
++    NS::SharedPtr<MTL::Library> library_ref;
++    NS::SharedPtr<MTL::Function> function;
++    NS::SharedPtr<MTL::ComputePipelineState> pipeline_state;
++  };
++  static std::mutex pipeline_cache_mutex;
++  static std::unordered_map<PipelineCacheKey, CachedPipeline, PipelineCacheKeyHash> pipeline_cache;
++
++  NS::SharedPtr<MTL::Function> function;
++  NS::SharedPtr<MTL::ComputePipelineState> pipeline_state;
++  {
++    std::lock_guard<std::mutex> cache_lock{pipeline_cache_mutex};
++    auto it = pipeline_cache.find(PipelineCacheKey{library, entry, max_threads});
++    if (it != pipeline_cache.end()) {
++      function = it->second.function;
++      pipeline_state = it->second.pipeline_state;
++    }
+   }
+ 
+-  NS::Error* error = nullptr;
 -  NS::SharedPtr<MTL::ComputePipelineState> pipeline_state = NS::TransferPtr(device->newComputePipelineState(function.get(), &error));
-+  // Compile for the actual SYCL work-group size instead of the device maximum.
-+  auto descriptor = NS::TransferPtr(MTL::ComputePipelineDescriptor::alloc()->init());
-+  descriptor->setComputeFunction(function.get());
-+  descriptor->setMaxTotalThreadsPerThreadgroup(group_size.size());
-+  auto pipeline_state = NS::TransferPtr(device->newComputePipelineState(
-+      descriptor.get(), MTL::PipelineOptionNone, nullptr, &error));
-
-   if (error || !pipeline_state) {
++  if (!pipeline_state) {
++    // Get the kernel function from library
++    NS::String* function_name = NS::String::string(entry.c_str(), NS::UTF8StringEncoding);
++    function = NS::TransferPtr(library->newFunction(function_name));
+ 
+-  if (error || !pipeline_state) {
 -    std::string error_msg = "metal: Failed to create compute pipeline state";
-+    std::string error_msg = "metal: Failed to create compute pipeline state for " + entry;
-     if (error && error->localizedDescription()) {
-       error_msg += ": ";
-       error_msg += error->localizedDescription()->utf8String();
+-    if (error && error->localizedDescription()) {
+-      error_msg += ": ";
+-      error_msg += error->localizedDescription()->utf8String();
++    if (!function) {
++      return make_error(__acpp_here(),
++                        error_info{"metal: Could not find kernel function: " +
++                                   std::string(kernel_name)});
+     }
+-    return make_error(__acpp_here(), error_info{error_msg});
++
++    NS::Error* error = nullptr;
++    // Compile for the actual SYCL work-group size instead of the device maximum.
++    auto descriptor = NS::TransferPtr(MTL::ComputePipelineDescriptor::alloc()->init());
++    descriptor->setComputeFunction(function.get());
++    descriptor->setMaxTotalThreadsPerThreadgroup(max_threads);
++    pipeline_state = NS::TransferPtr(device->newComputePipelineState(
++        descriptor.get(), MTL::PipelineOptionNone, nullptr, &error));
++
++    if (error || !pipeline_state) {
++      std::string error_msg = "metal: Failed to create compute pipeline state for " + entry;
++      if (error && error->localizedDescription()) {
++        error_msg += ": ";
++        error_msg += error->localizedDescription()->utf8String();
++      }
++      return make_error(__acpp_here(), error_info{error_msg});
++    }
++
++    std::lock_guard<std::mutex> cache_lock{pipeline_cache_mutex};
++    pipeline_cache.emplace(
++        PipelineCacheKey{library, entry, max_threads},
++        CachedPipeline{NS::RetainPtr(library), function, pipeline_state});
+   }
+ 
+   std::vector<int> is_pointer_arg(num_args, 0);

@@ -28,6 +28,26 @@ struct MaterialNuclearRateViewT {
     const MaterialRateDomainT<Real>* domains{};
     std::size_t projectiles{}, energies{};
     Real minimum{}, step{};
+    std::uint32_t active_target_mask{0x1fffU};
+    Real total_rate(std::size_t p, Real energy) const noexcept {
+        if (!partials || !domains || p>=projectiles || energies<2 || !(step>0) ||
+            !std::isfinite(energy) || energy<minimum || energy>minimum+(energies-1)*step) return Real(0);
+        const Real pos=(energy-minimum)/step;
+        auto node=static_cast<std::size_t>(pos);
+        if(node>=energies-1) node=energies-2;
+        const Real f=pos-node;
+        Real total=Real(0);
+        std::uint32_t mask=active_target_mask;
+        for(std::size_t t=0;t<13 && mask!=0U;++t,mask>>=1U) {
+            if((mask & 1U)==0U) continue;
+            const auto& d=domains[p*13+t];
+            if(!d.supported || energy<d.minimum || energy>d.maximum) continue;
+            const auto i=(p*13+t)*energies+node;
+            const Real v=partials[i]+f*(partials[i+1]-partials[i]);
+            if(v>Real(0)) total+=v;
+        }
+        return total>Real(1.e-12) ? total : Real(0);
+    }
     MaterialMaskedRatesT<Real> evaluate(std::size_t p, Real energy) const noexcept {
         MaterialMaskedRatesT<Real> out;
         if (!partials || !domains || p>=projectiles || energies<2 || !(step>0) ||
@@ -36,7 +56,9 @@ struct MaterialNuclearRateViewT {
         auto node=static_cast<std::size_t>(pos);
         if(node>=energies-1) node=energies-2;
         const Real f=pos-node;
-        for(std::size_t t=0;t<13;++t) {
+        std::uint32_t mask=active_target_mask;
+        for(std::size_t t=0;t<13 && mask!=0U;++t,mask>>=1U) {
+            if((mask & 1U)==0U) continue;
             const auto& d=domains[p*13+t];
             // Mask at query energy BEFORE interpolation, matching CT v3.
             if(!d.supported || energy<d.minimum || energy>d.maximum) continue;
