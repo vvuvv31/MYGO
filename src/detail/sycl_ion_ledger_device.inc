@@ -9,20 +9,27 @@ inline void ion_counter_increment_device(
     counter.fetch_add(1U);
 }
 
+constexpr std::size_t kHistoryLedgerShards = 64;
+#if defined(MYGO_ADAPTIVECPP_METAL)
+// Reduce the loss of small FP32 deposits as each accumulator grows.
+constexpr std::size_t kHistoryEnergyShards = 1024;
+#else
+constexpr std::size_t kHistoryEnergyShards = kHistoryLedgerShards;
+#endif
+
 // Explicit in-grid/outside-grid deposited-energy split (global MeV sinks).
 // Call at every site that credits deposited_device/history ledgers, with
 // in_grid_flag mirroring that site's paired voxel-scorer guard exactly.
-// Double precision: global accumulators reach 1e10 MeV where float32
-// atomics would absorb MeV-scale adds.
-inline void grid_deposit_split_sharded_device(double* hist_energy_ledger,
+// Use the same sharding as the rest of the history energy ledger.
+inline void grid_deposit_split_sharded_device(DeviceReal* hist_energy_ledger,
                                               const std::uint64_t shard_key,
                                               const bool in_grid_flag,
-                                              const double value_MeV) noexcept {
-    if (hist_energy_ledger == nullptr || !sycl::isfinite(value_MeV) || value_MeV <= 0.0) return;
+                                              const DeviceReal value_MeV) noexcept {
+    if (hist_energy_ledger == nullptr || !sycl::isfinite(value_MeV) || value_MeV <= 0.0F) return;
     const std::uint32_t slot = in_grid_flag ? 12U : 13U;
-    const std::size_t idx = static_cast<std::size_t>(slot) * 64U +
-                            static_cast<std::size_t>(shard_key & 63U);
-    sycl::atomic_ref<double, sycl::memory_order::relaxed,
+    const std::size_t idx = static_cast<std::size_t>(slot) * kHistoryEnergyShards +
+                            static_cast<std::size_t>(shard_key & (kHistoryEnergyShards - 1));
+    sycl::atomic_ref<DeviceReal, sycl::memory_order::relaxed,
                      sycl::memory_scope::device,
                      sycl::access::address_space::global_space>(hist_energy_ledger[idx]).fetch_add(value_MeV);
 }
@@ -58,7 +65,6 @@ inline void ion_record_queued_secondary_birth_device(
         kinetic_energy_MeV);
 }
 
-constexpr std::size_t kHistoryLedgerShards = 64;
 enum HistoryEnergySlot : std::uint32_t {
     kHistSampledIncident = 0,
     kHistDeposited = 1,
@@ -86,12 +92,12 @@ enum HistoryCountSlot : std::uint32_t {
 };
 
 inline void hist_energy_add_device(
-    double* ledger, const std::uint32_t slot, const std::uint64_t shard_key,
-    const double value) noexcept {
-    if (ledger == nullptr || value == 0.0 || !sycl::isfinite(value)) return;
-    const std::size_t idx = static_cast<std::size_t>(slot) * kHistoryLedgerShards +
-                            static_cast<std::size_t>(shard_key & (kHistoryLedgerShards - 1));
-    sycl::atomic_ref<double, sycl::memory_order::relaxed,
+    DeviceReal* ledger, const std::uint32_t slot, const std::uint64_t shard_key,
+    const DeviceReal value) noexcept {
+    if (ledger == nullptr || value == 0.0F || !sycl::isfinite(value)) return;
+    const std::size_t idx = static_cast<std::size_t>(slot) * kHistoryEnergyShards +
+                            static_cast<std::size_t>(shard_key & (kHistoryEnergyShards - 1));
+    sycl::atomic_ref<DeviceReal, sycl::memory_order::relaxed,
                      sycl::memory_scope::device,
                      sycl::access::address_space::global_space>(ledger[idx]).fetch_add(value);
 }

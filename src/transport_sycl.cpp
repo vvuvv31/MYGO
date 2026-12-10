@@ -557,7 +557,7 @@ struct alignas(16) SecondaryResumeStateT {
     // Sparse inelastic tallies ([3],[4] of the device audit) are written
     // directly to the global device audit at event time and are not carried
     // across continuation launches.
-    std::array<double,4> he4_audit{};
+    std::array<DeviceReal,4> he4_audit{};
 
 };
 static_assert(sizeof(SecondaryResumeStateT<false>) % 16 == 0);
@@ -738,7 +738,7 @@ inline void schneider_energy_add_device(std::uint64_t* diag, SchneiderDiagSlot s
         return;
     }
     const auto fixed =
-        static_cast<std::uint64_t>(static_cast<double>(value_MeV) * 1.0e6);
+        static_cast<std::uint64_t>(static_cast<DeviceReal>(value_MeV) * DeviceReal(1.0e6));
     if (fixed == 0) {
         return;
     }
@@ -1184,13 +1184,26 @@ float cuda_clock_warmup(sycl::queue& queue, DeviceMemoryTracker& tracker) {
         ctx.water_radiation_length_g_cm2 = water_material.radiation_length_g_cm2;
     }
     const auto upload_water_rates = [&](const char* tag, const MaterialNuclearRates& rates) {
-        auto view = rates.view();
+        const auto view = rates.view();
         const std::string p_name = std::string(tag) + "_partials";
         const std::string d_name = std::string(tag) + "_domains";
+#if defined(MYGO_ADAPTIVECPP_METAL)
+        const std::vector<DeviceReal> host_partials(rates.partials().begin(), rates.partials().end());
+        std::vector<MaterialRateDomainT<DeviceReal>> host_domains;
+        host_domains.reserve(rates.domains().size());
+        for (const auto& domain : rates.domains())
+            host_domains.push_back({static_cast<DeviceReal>(domain.minimum),
+                                    static_cast<DeviceReal>(domain.maximum), domain.supported});
+        auto* partials = upload(p_name.c_str(), host_partials);
+        auto* domains = upload(d_name.c_str(), host_domains);
+#else
         auto* partials = upload(p_name.c_str(), rates.partials());
         auto* domains = upload(d_name.c_str(), rates.domains());
+#endif
         if (!partials || !domains) throw std::bad_alloc();
-        view.partials=partials;view.domains=domains;return view;
+        return MaterialNuclearRateViewT<DeviceReal>{
+            partials, domains, view.projectiles, view.energies,
+            static_cast<DeviceReal>(view.minimum), static_cast<DeviceReal>(view.step)};
     };
 
     std::filesystem::path primary_rate_file = config.ct_schneider_primary_rate_file;

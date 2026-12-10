@@ -209,7 +209,7 @@ struct UrbanV2AngularSample {
 // G4VMultipleScattering::G4VMultipleScattering ctor):
 //   geomMin = 0.05*CLHEP::nm = 5e-8 mm
 //   minDisplacement2 = geomMin*geomMin = 2.5e-15 mm^2
-// Gate (double precision):
+// Reference gate:
 //   r2 = |raw|^2; if r2 <= minDisplacement2 -> no position change;
 //   else dispR = sqrt(r2),
 //        postSafety = 0.99*isotropicSafety(endpoint). The native parallel-
@@ -230,8 +230,8 @@ struct UrbanV2AngularSample {
 // "process-level accepted displacement" distinct. Do not claim the Urban
 // sampler itself uses safety.
 constexpr float kUrbanV2GeomMinMm = 5.0e-8F;  // 0.05 nm, G4 reference
-constexpr double kUrbanV2MinDisplacement2Mm2 =
-    2.5e-15;  // geomMin^2, G4 reference
+constexpr DeviceReal kUrbanV2MinDisplacement2Mm2 =
+    DeviceReal(2.5e-15);  // geomMin^2, G4 reference
 
 // Diagnostic-only branch ids (no RNG effect).
 // 0 = zero raw displacement, 1 = r2 <= minDisplacement2 (no position change),
@@ -517,7 +517,7 @@ struct UrbanV2TrackState {
 
 // t -> g conversion WITH par capture (ComputeGeomPathLength mirror) AND the
 // stable branch-consistent delta (fix B4: delta belongs to the taken
-// conversion branch, computed in double from the same float inputs — never
+// conversion branch, computed directly from the same float inputs — never
 // float(t)-float(g) post-hoc, which is exactly 0 below the float ulp).
 // Needs the loss table + lambda1 only on the par1>0 branch
 // (t >= range*dtrl without E<mass or t==range); small production steps stay
@@ -558,110 +558,110 @@ inline float urban_ulp_above(const float x) noexcept {
 // Range-law branches keep their own exponent and never switch physics at an
 // FP32 representability boundary. Cancellation-free: series below tau=1e-2,
 // lambda*(tau+expm1(-tau)) above.
-inline double urban_v2_const_lambda_delta_mm(const double td,
-                                             const double lamd,
-                                             const double taud,
+inline DeviceReal urban_v2_const_lambda_delta_mm(const DeviceReal td,
+                                             const DeviceReal lamd,
+                                             const DeviceReal taud,
                                              const float expm1_neg_tau) noexcept {
-    if (taud < 1.0e-2) {
-        const double series = 1.0 - taud * (1.0 / 3.0 - taud / 12.0);
-        return td * td / (2.0 * lamd) * series;
+    if (taud < DeviceReal(1.0e-2)) {
+        const DeviceReal series = DeviceReal(1.0) - taud * (DeviceReal(1.0) / DeviceReal(3.0) - taud / DeviceReal(12.0));
+        return td * td / (DeviceReal(2.0) * lamd) * series;
     }
-    return lamd * (taud + static_cast<double>(expm1_neg_tau));
+    return lamd * (taud + static_cast<DeviceReal>(expm1_neg_tau));
 }
 
 // Stable delta for the Geant4 range branch. The branch condition guarantees
 // u=t/R >= approximately 0.05. For small a, expand exp(a*log1p(-u)) in a; this is the
 // same range-law function and avoids subtracting two O(a*u) terms to recover
 // the O(a*u^2) delta. It does not switch to the constant-lambda law.
-inline double urban_v2_range_branch_delta_mm(const double range_mm,
-                                             const double lambda0_mm,
-                                             const double t_mm) noexcept {
-    if (!(range_mm > 0.0) || !(lambda0_mm > 0.0) || !(t_mm > 0.0) ||
+inline DeviceReal urban_v2_range_branch_delta_mm(const DeviceReal range_mm,
+                                             const DeviceReal lambda0_mm,
+                                             const DeviceReal t_mm) noexcept {
+    if (!(range_mm > DeviceReal(0.0)) || !(lambda0_mm > DeviceReal(0.0)) || !(t_mm > DeviceReal(0.0)) ||
         t_mm > range_mm) {
-        return std::numeric_limits<double>::quiet_NaN();
+        return std::numeric_limits<DeviceReal>::quiet_NaN();
     }
     if (t_mm == range_mm) {
-        const double a = range_mm / lambda0_mm;
-        return range_mm * a / (1.0 + a);
+        const DeviceReal a = range_mm / lambda0_mm;
+        return range_mm * a / (DeviceReal(1.0) + a);
     }
-    const double a = range_mm / lambda0_mm;
-    const double u = t_mm / range_mm;
+    const DeviceReal a = range_mm / lambda0_mm;
+    const DeviceReal u = t_mm / range_mm;
     // The caller selects this branch using float(t) >= float(0.05*R).
-    // Rounding that product can leave the exact double ratio just below
+    // Rounding that product can leave the ratio just below
     // 0.05. The same analytic range law is valid throughout 0 < u < 1;
     // rejecting that representable boundary incorrectly creates NaN steps.
-    if (!(u > 0.0) || !(u < 1.0) || !(a > 0.0) || !sycl::isfinite(a)) {
-        return std::numeric_limits<double>::quiet_NaN();
+    if (!(u > DeviceReal(0.0)) || !(u < DeviceReal(1.0)) || !(a > DeviceReal(0.0)) || !sycl::isfinite(a)) {
+        return std::numeric_limits<DeviceReal>::quiet_NaN();
     }
-    const double q = 1.0 - u;
-    const double log1mu = sycl::log1p(-u);
-    double bracket;
-    const double al = a * log1mu;
-    if (a < 1.0e-3 && sycl::fabs(al) < 0.1) {
+    const DeviceReal q = DeviceReal(1.0) - u;
+    const DeviceReal log1mu = sycl::log1p(-u);
+    DeviceReal bracket;
+    const DeviceReal al = a * log1mu;
+    if (a < DeviceReal(1.0e-3) && sycl::fabs(al) < DeviceReal(0.1)) {
         // a*u + q*expm1(a*l), expanding expm1 through order 10. With
         // |a*l|<0.1, the first omitted term is below 4e-25 absolute.
-        double term = al;
-        double em1 = term;
+        DeviceReal term = al;
+        DeviceReal em1 = term;
         for (int n = 2; n <= 10; ++n) {
-            term *= al / static_cast<double>(n);
+            term *= al / static_cast<DeviceReal>(n);
             em1 += term;
         }
         bracket = a * u + q * em1;
     } else {
         bracket = a * u + q * sycl::expm1(al);
     }
-    return range_mm / (1.0 + a) * bracket;
+    return range_mm / (DeviceReal(1.0) + a) * bracket;
 }
 
-inline double urban_v2_parameter_branch_delta_mm(const double par1,
-                                                  const double par3,
-                                                  const double t_mm) noexcept {
-    if (!(par1 > 0.0) || !(par3 > 1.0) || !(t_mm > 0.0)) {
-        return std::numeric_limits<double>::quiet_NaN();
+inline DeviceReal urban_v2_parameter_branch_delta_mm(const DeviceReal par1,
+                                                  const DeviceReal par3,
+                                                  const DeviceReal t_mm) noexcept {
+    if (!(par1 > DeviceReal(0.0)) || !(par3 > DeviceReal(1.0)) || !(t_mm > DeviceReal(0.0))) {
+        return std::numeric_limits<DeviceReal>::quiet_NaN();
     }
-    const double u = par1 * t_mm;
-    if (!(u > 0.0) || u > 1.0) {
-        return std::numeric_limits<double>::quiet_NaN();
+    const DeviceReal u = par1 * t_mm;
+    if (!(u > DeviceReal(0.0)) || u > DeviceReal(1.0)) {
+        return std::numeric_limits<DeviceReal>::quiet_NaN();
     }
-    if (u == 1.0) {
-        return t_mm * (par3 - 1.0) / par3;
+    if (u == DeviceReal(1.0)) {
+        return t_mm * (par3 - DeviceReal(1.0)) / par3;
     }
-    const double bracket = par3 * u + sycl::expm1(par3 * sycl::log1p(-u));
+    const DeviceReal bracket = par3 * u + sycl::expm1(par3 * sycl::log1p(-u));
     return bracket / (par1 * par3);
 }
 
-inline double urban_v2_inverse_power_delta_mm(const double par1,
-                                               const double par3,
-                                               const double geom_mm,
-                                               const double range_mm,
-                                               const double range_ratio_a = 0.0) noexcept {
-    const bool range_power = range_ratio_a > 0.0;
-    if (!(par1 > 0.0) || !(geom_mm > 0.0) ||
-        (!range_power && !(par3 > 1.0)) ||
-        (range_power && (!(range_mm > 0.0) ||
+inline DeviceReal urban_v2_inverse_power_delta_mm(const DeviceReal par1,
+                                               const DeviceReal par3,
+                                               const DeviceReal geom_mm,
+                                               const DeviceReal range_mm,
+                                               const DeviceReal range_ratio_a = DeviceReal(0.0)) noexcept {
+    const bool range_power = range_ratio_a > DeviceReal(0.0);
+    if (!(par1 > DeviceReal(0.0)) || !(geom_mm > DeviceReal(0.0)) ||
+        (!range_power && !(par3 > DeviceReal(1.0))) ||
+        (range_power && (!(range_mm > DeviceReal(0.0)) ||
                          !sycl::isfinite(range_ratio_a))) ||
         !sycl::isfinite(par1 + par3 + geom_mm)) {
-        return std::numeric_limits<double>::quiet_NaN();
+        return std::numeric_limits<DeviceReal>::quiet_NaN();
     }
-    const double c = range_power ? range_ratio_a / (1.0 + range_ratio_a)
-                                 : 1.0 - 1.0 / par3;
-    const double ratio = range_power ? geom_mm / range_mm : par1 * geom_mm;
-    const double x = range_power ? ratio + range_ratio_a * ratio
+    const DeviceReal c = range_power ? range_ratio_a / (DeviceReal(1.0) + range_ratio_a)
+                                 : DeviceReal(1.0) - DeviceReal(1.0) / par3;
+    const DeviceReal ratio = range_power ? geom_mm / range_mm : par1 * geom_mm;
+    const DeviceReal x = range_power ? ratio + range_ratio_a * ratio
                                  : par3 * ratio;
-    const double b = range_power ? 1.0 - c : 1.0 / par3;
-    if (x > 1.0) return std::numeric_limits<double>::quiet_NaN();
-    if (x == 1.0) return c / par1;
-    if (!(x > 0.0)) return std::numeric_limits<double>::quiet_NaN();
-    if (x < 1.0e-4) {
+    const DeviceReal b = range_power ? DeviceReal(1.0) - c : DeviceReal(1.0) / par3;
+    if (x > DeviceReal(1.0)) return std::numeric_limits<DeviceReal>::quiet_NaN();
+    if (x == DeviceReal(1.0)) return c / par1;
+    if (!(x > DeviceReal(0.0))) return std::numeric_limits<DeviceReal>::quiet_NaN();
+    if (x < DeviceReal(1.0e-4)) {
         // Binomial delta series, accumulated from its positive x^2 term so
         // the a*x^2 scale survives even when t and g share the same FP32 ulp.
-        double coefficient = b * c / 2.0;
-        double x_power = x * x;
-        double sum = coefficient * x_power;
+        DeviceReal coefficient = b * c / DeviceReal(2.0);
+        DeviceReal x_power = x * x;
+        DeviceReal sum = coefficient * x_power;
         for (int n = 3; n <= 10; ++n) {
-            const double factor = range_power
-                ? (static_cast<double>(n - 2) + c) / static_cast<double>(n)
-                : (static_cast<double>(n - 1) - b) / static_cast<double>(n);
+            const DeviceReal factor = range_power
+                ? (static_cast<DeviceReal>(n - 2) + c) / static_cast<DeviceReal>(n)
+                : (static_cast<DeviceReal>(n - 1) - b) / static_cast<DeviceReal>(n);
             coefficient *= factor;
             x_power *= x;
             sum += coefficient * x_power;
@@ -671,7 +671,7 @@ inline double urban_v2_inverse_power_delta_mm(const double par1,
     // Algebraically identical to [1-(1-x)^b-b*x]/par1, rewritten as
     // c*x - (1-x)*expm1(-c*log1p(-x)). This removes the O(x) subtraction
     // and remains the same inverse power law, including c -> 0 limits.
-    const double q = 1.0 - x;
+    const DeviceReal q = DeviceReal(1.0) - x;
     return (c * x - q * sycl::expm1(-c * sycl::log1p(-x))) / par1;
 }
 
@@ -709,29 +709,29 @@ inline UrbanV2TrueToGeom copper_urban_v2_true_to_geom(
             const float poly = 0.5F - tau * (1.0F / 6.0F - tau * (1.0F / 24.0F));
             delta_f = (t_mm * tau) * poly;
         } else {
-            const double td = static_cast<double>(t_mm);
-            const double lamd = static_cast<double>(lambda0_mm);
+            const DeviceReal td = static_cast<DeviceReal>(t_mm);
+            const DeviceReal lamd = static_cast<DeviceReal>(lambda0_mm);
             delta_f = static_cast<float>(urban_v2_const_lambda_delta_mm(td, lamd, td / lamd, e));
         }
     } else if (epre_mev < mat.mass_mev || t_mm == range_mm) {
         const float par1 = 1.0F / range_mm;
         const float par2 = range_mm / lambda0_mm;
         const float par3 = 1.0F + par2;
-        const double td = static_cast<double>(t_mm);
-        const double lamd = static_cast<double>(lambda0_mm);
-        const double a = static_cast<double>(range_mm) / lamd;
-        const double u = td / static_cast<double>(range_mm);
-        const double range_chord = t_mm == range_mm
-            ? static_cast<double>(range_mm) / (1.0 + a)
-            : -static_cast<double>(range_mm) *
-                  sycl::expm1((1.0 + a) * sycl::log1p(-u)) / (1.0 + a);
+        const DeviceReal td = static_cast<DeviceReal>(t_mm);
+        const DeviceReal lamd = static_cast<DeviceReal>(lambda0_mm);
+        const DeviceReal a = static_cast<DeviceReal>(range_mm) / lamd;
+        const DeviceReal u = td / static_cast<DeviceReal>(range_mm);
+        const DeviceReal range_chord = t_mm == range_mm
+            ? static_cast<DeviceReal>(range_mm) / (DeviceReal(1.0) + a)
+            : -static_cast<DeviceReal>(range_mm) *
+                  sycl::expm1((DeviceReal(1.0) + a) * sycl::log1p(-u)) / (DeviceReal(1.0) + a);
         z = static_cast<float>(range_chord);
         out.par1 = par1;
         out.par2 = par2;
         out.par3 = par3;
         out.range_power_branch = true;
         delta_f = static_cast<float>(urban_v2_range_branch_delta_mm(
-            static_cast<double>(range_mm), lamd, td));
+            static_cast<DeviceReal>(range_mm), lamd, td));
     } else {
         const float rfin =
             sycl::fmax(range_mm - t_mm, 0.01F * range_mm);
@@ -746,17 +746,17 @@ inline UrbanV2TrueToGeom copper_urban_v2_true_to_geom(
         } else {
             const float par2 = 1.0F / (par1 * lambda0_mm);
             const float par3 = 1.0F + par2;
-            const double td = static_cast<double>(t_mm);
-            const double p1d = static_cast<double>(par1);
-            const double p3d = static_cast<double>(par3);
-            const double u = p1d * td;
+            const DeviceReal td = static_cast<DeviceReal>(t_mm);
+            const DeviceReal p1d = static_cast<DeviceReal>(par1);
+            const DeviceReal p3d = static_cast<DeviceReal>(par3);
+            const DeviceReal u = p1d * td;
             z = static_cast<float>(
                 -sycl::expm1(p3d * sycl::log1p(-u)) / (p1d * p3d));
             out.par1 = par1;
             out.par2 = par2;
             out.par3 = par3;
             delta_f = static_cast<float>(urban_v2_parameter_branch_delta_mm(
-                static_cast<double>(par1), static_cast<double>(par3), td));
+                static_cast<DeviceReal>(par1), static_cast<DeviceReal>(par3), td));
         }
     }
     if (z > lambda0_mm) {
@@ -1384,22 +1384,22 @@ inline float copper_urban_v2_finalize_true(
                     delta_f = t - g_final_mm;
                 }
             } else {
-                const double gd = static_cast<double>(g_final_mm);
-                const double lamd = static_cast<double>(lambda0_mm);
-                const double p1d = static_cast<double>(par1);
-                const double p3d = range_power_branch
-                    ? 1.0 + static_cast<double>(range_mm) / lamd
-                    : static_cast<double>(par3);
-                const double inverse_p1 = range_power_branch
-                    ? 1.0 / static_cast<double>(range_mm)
+                const DeviceReal gd = static_cast<DeviceReal>(g_final_mm);
+                const DeviceReal lamd = static_cast<DeviceReal>(lambda0_mm);
+                const DeviceReal p1d = static_cast<DeviceReal>(par1);
+                const DeviceReal p3d = range_power_branch
+                    ? DeviceReal(1.0) + static_cast<DeviceReal>(range_mm) / lamd
+                    : static_cast<DeviceReal>(par3);
+                const DeviceReal inverse_p1 = range_power_branch
+                    ? DeviceReal(1.0) / static_cast<DeviceReal>(range_mm)
                     : p1d;
-                const double delta = urban_v2_inverse_power_delta_mm(
+                const DeviceReal delta = urban_v2_inverse_power_delta_mm(
                     inverse_p1, p3d, gd,
-                    static_cast<double>(range_mm),
+                    static_cast<DeviceReal>(range_mm),
                     range_power_branch
-                        ? static_cast<double>(range_mm) / lamd
-                        : 0.0);
-                if (!sycl::isfinite(delta) || delta < 0.0) {
+                        ? static_cast<DeviceReal>(range_mm) / lamd
+                        : DeviceReal(0.0));
+                if (!sycl::isfinite(delta) || delta < DeviceReal(0.0)) {
                     guard_tripped = true;
                     delta_out_mm = std::numeric_limits<float>::quiet_NaN();
                     return std::numeric_limits<float>::quiet_NaN();
@@ -1511,7 +1511,7 @@ CorrelatedScatteringStep urban_v2_propose_and_sample(
         step.final_true_path_mm = t_final;
         step.final_geom_path_mm = g_final;
         step.stable_delta_mm = static_cast<float>(
-            delta_final > 0.0 ? delta_final : 0.0);
+        delta_final > 0.0F ? delta_final : 0.0F);
         step.boundary_crossed = truncated;
         step.proposal_valid = true;
         step.current_range_mm = limit.range_mm;
@@ -1540,7 +1540,7 @@ CorrelatedScatteringStep urban_v2_propose_and_sample(
         urban_v2_safety_at(end_x, end_y, end_z, safety);
     result = copper_urban_v2_sample_full(
         direction, epre_mev, t_final,
-        static_cast<float>(delta_final > 0.0 ? delta_final : 0.0), mat,
+                    static_cast<float>(delta_final > 0.0F ? delta_final : 0.0F), mat,
         limit.range_mm, limit.lambda0_mm, limit.tlimitmin_mm, safety_end,
         amplitude_scale, !limit.no_displacement, seed, history_id, step_index,
         random_dimension);

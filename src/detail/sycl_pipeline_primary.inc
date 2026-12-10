@@ -109,15 +109,15 @@
     struct PrimaryContinuation {
         PrimaryMediumEntryState entry{};
         float history_deposited_MeV{};
-        double grid_in_pending_MeV{};
-        double grid_out_pending_MeV{};
+        DeviceReal grid_in_pending_MeV{};
+        DeviceReal grid_out_pending_MeV{};
         std::uint64_t local_schneider_rate_queries{};
         std::uint32_t steps{};
         UrbanV2TrackState global_urban_state{};
         bool global_urban_boundary{};
-        double pending_primary_depth_MeV{};
+        DeviceReal pending_primary_depth_MeV{};
         int pending_primary_bin{};
-        double pending_primary_voxel_MeV{};
+        DeviceReal pending_primary_voxel_MeV{};
         std::size_t pending_primary_voxel{};
         float nuclear_tau_remaining{};
         HadronicRateCache primary_hadronic_cache{};
@@ -205,7 +205,7 @@
     // through one uniform pointer instead of a per-work-item stack copy. The
     // in-order queue orders each closure upload before its launch; host
     // staging copies stay alive until the pipeline has drained.
-#ifndef CARBON_INTEL_GPU_AOT
+#if !defined(CARBON_INTEL_GPU_AOT) && !defined(MYGO_ADAPTIVECPP_METAL)
     struct ResidentClosureStorage {
         sycl::queue& queue;
         std::vector<std::unique_ptr<std::byte[]>> slabs;
@@ -233,12 +233,13 @@
 #endif
     const auto resident_launch = [&](auto name_tag, auto range, const auto& body) {
         using Name = typename decltype(name_tag)::type;
-        using Body = std::decay_t<decltype(body)>;
-        static_assert(std::is_trivially_copyable_v<Body>);
-#ifdef CARBON_INTEL_GPU_AOT
+#if defined(CARBON_INTEL_GPU_AOT) || defined(MYGO_ADAPTIVECPP_METAL)
+        // Metal's argument encoder maps captured SYCL pointers to GPU addresses.
         if constexpr (std::is_void_v<Name>) return queue.parallel_for(range, body);
         else return queue.parallel_for<Name>(range, body);
 #else
+        using Body = std::decay_t<decltype(body)>;
+        static_assert(std::is_trivially_copyable_v<Body>);
         constexpr std::size_t kAlign = 256, kBlock = std::size_t{4} << 20;
         const std::size_t bytes = (sizeof(Body) + kAlign - 1) / kAlign * kAlign;
         if (resident_closure_block == nullptr || resident_closure_used + bytes > resident_closure_cap) {
@@ -399,8 +400,8 @@
                 auto direction_z = entry.direction_z;
                 auto history_deposited_MeV = 0.0F;
                 // Broadbeam: the grid in/out energy ledgers are reduced per
-                // history instead of one single-address FP64 atomic per step.
-                double grid_in_pending_MeV = 0.0, grid_out_pending_MeV = 0.0;
+                // history instead of one global atomic per step.
+                DeviceReal grid_in_pending_MeV = 0.0F, grid_out_pending_MeV = 0.0F;
                 auto grid_split = [&](bool in_grid, float value_MeV) {
                     if (sycl::isfinite(value_MeV) && value_MeV > 0.0F) {
                             if (in_grid) grid_in_pending_MeV += value_MeV;
@@ -421,16 +422,16 @@
                 // transport loop; a continuation checkpoint cannot carry them.
                 bool water_urban_escaped_geometry = false;
 
-                double pending_primary_depth_MeV = 0.0;
+                DeviceReal pending_primary_depth_MeV = 0.0F;
                 int pending_primary_bin = 0;
-                double pending_primary_voxel_MeV = 0.0;
+                DeviceReal pending_primary_voxel_MeV = 0.0F;
                 std::size_t pending_primary_voxel = number_of_voxels;
-                double pending_primary_in_fov_MeV = 0.0;
+                DeviceReal pending_primary_in_fov_MeV = 0.0F;
                 auto flush_primary_in_fov=[&]() {
-                    if (pending_primary_in_fov_MeV != 0.0 && in_fov_dose_device != nullptr && pending_primary_bin >= 0 &&
+                    if (pending_primary_in_fov_MeV != 0.0F && in_fov_dose_device != nullptr && pending_primary_bin >= 0 &&
                         pending_primary_bin < static_cast<int>(number_of_bins))
                         atomic_add_relaxed<DepthAtomicT>(in_fov_dose_device[pending_primary_bin], static_cast<DepthAtomicT>(pending_primary_in_fov_MeV));
-                    pending_primary_in_fov_MeV = 0.0;
+                    pending_primary_in_fov_MeV = 0.0F;
                 };
 
                 float nuclear_tau_remaining = 0.0F;
@@ -907,20 +908,20 @@
                         }
                     }
                     if (bin != pending_primary_bin) {
-                        if (pending_primary_depth_MeV > 0.0) {
+                        if (pending_primary_depth_MeV > 0.0F) {
                             atomic_add_relaxed<DepthAtomicT>(dose_device[pending_primary_bin], static_cast<DepthAtomicT>(pending_primary_depth_MeV));
-                            pending_primary_depth_MeV = 0.0;
+                            pending_primary_depth_MeV = 0.0F;
                         }
 
                         flush_primary_in_fov();
                         pending_primary_bin = bin;
                     }
                     if ((enable_voxel_scoring) && primary_scoring_voxel != pending_primary_voxel) {
-                        if (pending_primary_voxel_MeV > 0.0 && pending_primary_voxel < static_cast<std::size_t>(number_of_voxels)) {
+                        if (pending_primary_voxel_MeV > 0.0F && pending_primary_voxel < static_cast<std::size_t>(number_of_voxels)) {
                             atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[pending_primary_voxel], static_cast<DoseAtomicT>(pending_primary_voxel_MeV));
 
                         }
-                        pending_primary_voxel_MeV = 0.0;
+                        pending_primary_voxel_MeV = 0.0F;
 
                         pending_primary_voxel = primary_scoring_voxel;
                     }
@@ -1121,7 +1122,7 @@
                                 }
                             } else if(scat.recoil_ke_MeV>energy_cutoff_MeV) {
                                 atomic_add_relaxed<std::uint32_t>(elastic_audit[3], 1);
-                                hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, global_history, static_cast<double>(scat.recoil_ke_MeV));
+                                hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, global_history, static_cast<DeviceReal>(scat.recoil_ke_MeV));
                             } else if (scat.recoil_ke_MeV > 0.0F) {
                                 if (enable_voxel_scoring && primary_score_cell_valid) {
                                     pending_primary_voxel_MeV += scat.recoil_ke_MeV;
@@ -1208,7 +1209,7 @@
                                 0, primary_lookup, cur_primary_e_u, deposited_MeV,
                                 primary_miss_macro, 0.0F, energy_MeV,
                                 spot_initial_energy_MeV);
-                            hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, global_history, static_cast<double>(energy_MeV));
+                            hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, global_history, static_cast<DeviceReal>(energy_MeV));
                             energy_MeV = 0.0F;
                             break;
                         }
@@ -1371,7 +1372,7 @@
                         // A unit test pins this (split fields leave the
                         // residual bitwise unchanged).
                         const float untracked_MeV = sycl::fmax(0.0F, energy_MeV - local_deposit - charged_accounted_MeV);
-                        if (untracked_MeV > 0.0F) hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, global_history, static_cast<double>(untracked_MeV));
+                        if (untracked_MeV > 0.0F) hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, global_history, static_cast<DeviceReal>(untracked_MeV));
 
                         if (primary_terminal_counts_device != nullptr) {
                             atomic_add_relaxed<std::uint64_t>(primary_terminal_counts_device[ primary_terminal::inelastic], 1U);
@@ -1405,10 +1406,10 @@
                             ? (static_cast<std::size_t>(cell.iz) * voxel_bins_y + cell.iy) * voxel_bins_x + cell.ix
                             : static_cast<std::size_t>(number_of_voxels);
                         if (cutoff_voxel != pending_primary_voxel) {
-                            if (pending_primary_voxel_MeV > 0.0 && pending_primary_voxel < static_cast<std::size_t>(number_of_voxels)) {
+                            if (pending_primary_voxel_MeV > 0.0F && pending_primary_voxel < static_cast<std::size_t>(number_of_voxels)) {
                                 atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[pending_primary_voxel], static_cast<DoseAtomicT>(pending_primary_voxel_MeV));
                             }
-                            pending_primary_voxel_MeV = 0.0;
+                            pending_primary_voxel_MeV = 0.0F;
                             pending_primary_voxel = cutoff_voxel;
                         }
                     }
@@ -1424,7 +1425,7 @@
                     grid_split((enable_voxel_scoring) && pending_primary_voxel <
                                 static_cast<std::size_t>(number_of_voxels),
                         cutoff_energy_MeV);
-                    hist_energy_add_device(hist_energy_ledger_device, kHistCutoffStopped, global_history, static_cast<double>(cutoff_energy_MeV));
+                    hist_energy_add_device(hist_energy_ledger_device, kHistCutoffStopped, global_history, static_cast<DeviceReal>(cutoff_energy_MeV));
 
                     if (primary_terminal_counts_device != nullptr) {
                         atomic_add_relaxed<std::uint64_t>(primary_terminal_counts_device[ primary_terminal::stopped], 1U);
@@ -1439,18 +1440,18 @@
                         atomic_add_relaxed<std::uint64_t>(primary_terminal_counts_device[ primary_terminal::other], 1U);
                     }
                     if (energy_MeV > 0.0F) {
-                        hist_energy_add_device(hist_energy_ledger_device, kHistOtherTerminal, global_history, static_cast<double>(energy_MeV));
+                        hist_energy_add_device(hist_energy_ledger_device, kHistOtherTerminal, global_history, static_cast<DeviceReal>(energy_MeV));
                         energy_MeV = 0.0F;
                     }
                 }
 
                 flush_primary_in_fov();flush_em_audit();
-                if (pending_primary_depth_MeV > 0.0) {
+                if (pending_primary_depth_MeV > 0.0F) {
                     atomic_add_relaxed<DepthAtomicT>(dose_device[pending_primary_bin], static_cast<DepthAtomicT>(pending_primary_depth_MeV));
                 }
 
                 if ((enable_voxel_scoring) && pending_primary_voxel < static_cast<std::size_t>(number_of_voxels)) {
-                    if (pending_primary_voxel_MeV > 0.0) {
+                    if (pending_primary_voxel_MeV > 0.0F) {
                         atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[pending_primary_voxel], static_cast<DoseAtomicT>(pending_primary_voxel_MeV));
 
                     }
@@ -1461,13 +1462,13 @@
                                               SchneiderDiagSlot::PrimaryRateQueries,
                                               local_schneider_rate_queries);
                 {
-                    if (grid_in_pending_MeV != 0.0)
+                    if (grid_in_pending_MeV != 0.0F)
                         hist_energy_add_device(hist_energy_ledger_device, kHistGridDepositedIn, global_history, grid_in_pending_MeV);
-                    if (grid_out_pending_MeV != 0.0)
+                    if (grid_out_pending_MeV != 0.0F)
                         hist_energy_add_device(hist_energy_ledger_device, kHistGridDepositedOut, global_history, grid_out_pending_MeV);
                 }
-                hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, global_history, static_cast<double>(history_deposited_MeV));
-                hist_energy_add_device(hist_energy_ledger_device, kHistEscaped, global_history, static_cast<double>(energy_MeV));
+                hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, global_history, static_cast<DeviceReal>(history_deposited_MeV));
+                hist_energy_add_device(hist_energy_ledger_device, kHistEscaped, global_history, static_cast<DeviceReal>(energy_MeV));
                 hist_count_add_device(hist_count_ledger_device, kHistTotalSteps, global_history, steps);
                 } // medium stage (or broadbeam transport)
             });
@@ -1771,7 +1772,7 @@
                                 atomic_add_relaxed<std::uint32_t>(copper_primary_child_counts[2], 1U);
                             float queued_energy=0;
 #include "detail/sycl_copper_primary_child.inc"
-                            if(queued_energy>0) hist_energy_add_device(hist_energy_ledger_device, kHistBeamlineRemoved, global_history, -static_cast<double>(queued_energy));
+                            if(queued_energy>0) hist_energy_add_device(hist_energy_ledger_device, kHistBeamlineRemoved, global_history, -static_cast<DeviceReal>(queued_energy));
                         }
                     });
                 event.wait_and_throw();copper_primary_child_seconds+=event_duration_seconds(event);
@@ -2173,7 +2174,7 @@
                     // The primary kernel initially booked the complete
                     // terminal fragment energy as beamline-removed.  Restore
                     // exactly the kinetic energy that now reaches water.
-                    hist_energy_add_device(hist_energy_ledger_device, kHistBeamlineRemoved, cascade.parent_history, -static_cast<double>(energy));
+                    hist_energy_add_device(hist_energy_ledger_device, kHistBeamlineRemoved, cascade.parent_history, -static_cast<DeviceReal>(energy));
 
                     record_copper_survivor_stats_device(
                         minibeam_event_counts_device, species_category, energy);

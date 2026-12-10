@@ -153,8 +153,8 @@ if (!f_in_copper) {
         } else if (rng::uniform01(f_seed, f_stream, f_step, 61) * (f_elastic_rate + inelastic) < f_elastic_rate) {
             const auto& sample = f_bank[minibeam_elastic_local_sample(f_bank, f_bank_size, e,
                 rng::uniform01(f_seed, f_stream, f_step, 63))];
-            const auto outcome = elastic_two_body(f_energy,
-                f_direction.x, f_direction.y, f_direction.z, 1.0 - 2.0 * sample.transfer_fraction,
+            const auto outcome = elastic_two_body<DeviceReal>(f_energy,
+                f_direction.x, f_direction.y, f_direction.z, DeviceReal(1) - DeviceReal(2) * sample.transfer_fraction,
                 rng::uniform01(f_seed, f_stream, f_step, 62), f_mass, sample.target_mass_MeV);
             f_energy = outcome.projectile_ke_MeV;
             f_direction = {outcome.proj_dir_x, outcome.proj_dir_y, outcome.proj_dir_z};

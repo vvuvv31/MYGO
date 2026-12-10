@@ -51,7 +51,7 @@
                 const auto sampled_initial_energy_MeVu = energy_MeV * inverse_mass_number;
                 // Store the energy actually transported after source sampling/cutoff.
                 // This does not consume RNG or change the source distribution.
-                if (!beamline_resume) hist_energy_add_device(hist_energy_ledger_device, kHistSampledIncident, global_history, static_cast<double>(energy_MeV));
+                if (!beamline_resume) hist_energy_add_device(hist_energy_ledger_device, kHistSampledIncident, global_history, static_cast<DeviceReal>(energy_MeV));
                 auto local_x_mm = 0.0F;
                 auto local_y_mm = 0.0F;
                 auto local_dx = 0.0F;
@@ -557,9 +557,9 @@
                                                        beamline_step, 63));
                                     const auto& sample = minibeam_copper_elastic_device[
                                         sample_index];
-                                    const auto outcome = elastic_two_body(
+                                    const auto outcome = elastic_two_body<DeviceReal>(
                                         energy_MeV, direction_x, direction_y, direction_z,
-                                        1.0 - 2.0 * sample.transfer_fraction,
+                                        DeviceReal(1) - DeviceReal(2) * sample.transfer_fraction,
                                         rng::uniform01(spot_seed, rng_history,
                                                        beamline_step, 62),
                                         primary_rest_mass_MeV, sample.target_mass_MeV);
@@ -649,7 +649,7 @@
                         minibeam_air_urban && !beamline_ever_in_copper_hist ? 0.0F :
                         sycl::fmax(0.0F, removed_energy);
                     hist_energy_add_device(hist_energy_ledger_device, kHistBeamlineRemoved,
-                        global_history, static_cast<double>(beamline_removed_hist_val));
+                        global_history, static_cast<DeviceReal>(beamline_removed_hist_val));
                 }
 
                 if (minibeam_air_urban && energy_MeV>energy_cutoff_MeV) {
@@ -657,11 +657,11 @@
                 }
                 if (enable_minibeam) {
                     hist_energy_add_device(hist_energy_ledger_device, kHistBeamlineAirLoss,
-                        global_history, static_cast<double>(beamline_air_loss_MeV));
+                        global_history, static_cast<DeviceReal>(beamline_air_loss_MeV));
                     if (beamline_removed_hist_val > 0.0F)
                         hist_count_add_device(hist_count_ledger_device, kHistMinibeamCopperTouched, global_history, 1U);
                     if (energy_MeV > energy_cutoff_MeV) {
-                        const double ed = static_cast<double>(energy_MeV);
+                        const DeviceReal ed = static_cast<DeviceReal>(energy_MeV);
                         hist_count_add_device(hist_count_ledger_device, kHistMinibeamPrimarySurvivors, global_history, 1U);
                         hist_energy_add_device(hist_energy_ledger_device, kHistMinibeamEnergySum, global_history, ed);
                         hist_energy_add_device(hist_energy_ledger_device, kHistMinibeamEnergySqSum, global_history, ed * ed);
@@ -671,7 +671,7 @@
                         } else {
                             hist_energy_add_device(hist_energy_ledger_device, kHistMinibeamTouchedEnergy, global_history, ed);
                             const auto hbin = sycl::min<std::uint32_t>(
-                                static_cast<std::uint32_t>(ed / 200.0),
+                                static_cast<std::uint32_t>(ed / DeviceReal(200)),
                                 static_cast<std::uint32_t>(MinibeamDiagnostics::touched_energy_bin_count - 1));
                             hist_count_add_device(hist_count_ledger_device,
                                 static_cast<std::uint32_t>(kHistMinibeamTouchedHistBase) + hbin, global_history, 1U);

@@ -15,25 +15,27 @@ namespace carbon {
 inline constexpr int kElasticProjectileCount = 18;
 inline constexpr int kElasticMaterialCount = 26;
 inline constexpr int kElasticTargetCount = 13;
-inline constexpr std::array<std::array<int, 2>, kElasticProjectileCount> elastic_projectiles{
-    {{1, 1},
-     {1, 2},
-     {1, 3},
-     {2, 3},
-     {2, 4},
-     {2, 6},
-     {3, 6},
-     {3, 7},
-     {4, 7},
-     {4, 9},
-     {4, 10},
-     {5, 8},
-     {5, 10},
-     {5, 11},
-     {6, 10},
-     {6, 11},
-     {6, 12},
-     {4, 6}}};
+struct ElasticProjectile { int z, a; };
+// A plain device array also avoids nested std::array initializers in Metal.
+inline constexpr ElasticProjectile elastic_projectiles[kElasticProjectileCount]{
+    {1, 1},
+    {1, 2},
+    {1, 3},
+    {2, 3},
+    {2, 4},
+    {2, 6},
+    {3, 6},
+    {3, 7},
+    {4, 7},
+    {4, 9},
+    {4, 10},
+    {5, 8},
+    {5, 10},
+    {5, 11},
+    {6, 10},
+    {6, 11},
+    {6, 12},
+    {4, 6}};
 
 struct ElasticSample {
     float transfer_fraction{}, target_mass_MeV{};
@@ -46,11 +48,12 @@ struct ElasticDraw {
     bool valid{};
 };
 
-struct AllIonElasticView {
+template<class Real>
+struct AllIonElasticViewT {
     const float* energies{};
     const float* rates{};
     const ElasticSample* samples{};
-    const double* masses{};
+    const Real* masses{};
     std::uint32_t ne{}, nq{};
     const float* primary_totals{};
     int totals_projectile{-1};
@@ -69,7 +72,7 @@ struct AllIonElasticView {
 
     int projectile(int z, int a) const noexcept {
         for (int i = 0; i < kElasticProjectileCount; ++i) {
-            if (elastic_projectiles[i][0] == z && elastic_projectiles[i][1] == a)
+            if (elastic_projectiles[i].z == z && elastic_projectiles[i].a == a)
                 return i;
         }
         return -1;
@@ -158,7 +161,7 @@ struct AllIonElasticView {
         ElasticDraw out{};
         if (projectile < 0 || projectile >= kElasticProjectileCount)
             return out;
-        const float energy = kinetic_energy_MeV / elastic_projectiles[projectile][1];
+        const float energy = kinetic_energy_MeV / elastic_projectiles[projectile].a;
         const int cell_index = cell(energy);
         const float total = rate(projectile, section, energy);
         if (cell_index < 0 || !(total > 0))
@@ -197,7 +200,7 @@ struct AllIonElasticView {
         if (record.target_a == 0 || !(record.target_mass_MeV > 0))
             return out;
         out.outcome =
-            elastic_two_body(kinetic_energy_MeV, dx, dy, dz, 1.0 - 2.0 * record.transfer_fraction,
+            elastic_two_body<Real>(kinetic_energy_MeV, dx, dy, dz, Real(1) - Real(2) * record.transfer_fraction,
                              azimuth_uniform, masses[projectile], record.target_mass_MeV);
         out.target_z = kSchneiderCanonicalZ[target];
         out.target_a = record.target_a;
@@ -206,6 +209,8 @@ struct AllIonElasticView {
     }
 };
 
+using AllIonElasticView = AllIonElasticViewT<DeviceReal>;
+
 struct AllIonElasticTable {
     std::vector<float> energies, rates;
     std::vector<ElasticSample> samples;
@@ -213,7 +218,7 @@ struct AllIonElasticTable {
     std::uint32_t nq{};
 
     static AllIonElasticTable load(const std::filesystem::path&);
-    AllIonElasticView view() const {
+    AllIonElasticViewT<double> view() const {
         return {energies.data(),
                 rates.data(),
                 samples.data(),
@@ -232,7 +237,7 @@ struct ElasticRecoilStoppingView {
     // already contains unrestricted electronic + separate nuclear stopping;
     // electronic LET continues to use the independent LERSP001 bank.
     const BeamlineEmNode* full_nodes{};
-    const double* full_ranges{};
+    const DeviceReal* full_ranges{};
 
     BeamlineEmPoint loss_point(int projectile, int section, float density) const {
         if (!full_nodes || !full_ranges || projectile < 0 || projectile >= int(np) || section < 0 ||

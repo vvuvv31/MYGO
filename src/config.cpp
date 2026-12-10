@@ -415,8 +415,13 @@ std::string_view TransportConfig::secondary_medium_scattering_model() const noex
 }
 
 void TransportConfig::validate() const {
+#if defined(MYGO_ADAPTIVECPP_METAL)
+    if (device != "metal")
+        throw std::invalid_argument("This build requires device: metal");
+#else
     if (device != "cuda" && device != "intel")
         throw std::invalid_argument("device must be cuda or intel");
+#endif
     if (config_schema_version != 1U) {
         throw std::invalid_argument(
             "config_schema_version must be 1 for the current flat configuration schema");

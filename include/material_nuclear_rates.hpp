@@ -13,36 +13,41 @@ struct PureWaterMaterial {
     static PureWaterMaterial from_probe(const std::filesystem::path&);
 };
 // Material rows have no geometry identity: water is NOT a Schneider section.
-struct MaterialRateDomain { double minimum{}, maximum{}; bool supported{}; };
+template<class Real>
+struct MaterialRateDomainT { Real minimum{}, maximum{}; bool supported{}; };
+using MaterialRateDomain = MaterialRateDomainT<double>;
 struct ElementRateRecovery { double per_unit_mass_fraction{}, maximum_relative_disagreement{}; };
 ElementRateRecovery recover_element_mass_rate(const std::array<double,25>& partials,
                                               const std::array<double,25>& fractions);
-struct MaterialMaskedRates { std::array<double,13> partials{}; double total{}; };
+template<class Real>
+struct MaterialMaskedRatesT { std::array<Real,13> partials{}; Real total{}; };
 // Shared host/device view [projectile][target][energy]. Density is NOT stored.
-struct MaterialNuclearRateView {
-    const double* partials{};
-    const MaterialRateDomain* domains{};
+template<class Real>
+struct MaterialNuclearRateViewT {
+    const Real* partials{};
+    const MaterialRateDomainT<Real>* domains{};
     std::size_t projectiles{}, energies{};
-    double minimum{}, step{};
-    MaterialMaskedRates evaluate(std::size_t p, double energy) const noexcept {
-        MaterialMaskedRates out;
+    Real minimum{}, step{};
+    MaterialMaskedRatesT<Real> evaluate(std::size_t p, Real energy) const noexcept {
+        MaterialMaskedRatesT<Real> out;
         if (!partials || !domains || p>=projectiles || energies<2 || !(step>0) ||
             !std::isfinite(energy) || energy<minimum || energy>minimum+(energies-1)*step) return out;
-        const double pos=(energy-minimum)/step;
+        const Real pos=(energy-minimum)/step;
         auto node=static_cast<std::size_t>(pos);
         if(node>=energies-1) node=energies-2;
-        const double f=pos-node;
+        const Real f=pos-node;
         for(std::size_t t=0;t<13;++t) {
             const auto& d=domains[p*13+t];
             // Mask at query energy BEFORE interpolation, matching CT v3.
             if(!d.supported || energy<d.minimum || energy>d.maximum) continue;
             const auto i=(p*13+t)*energies+node;
-            const double v=partials[i]+f*(partials[i+1]-partials[i]);
+            const Real v=partials[i]+f*(partials[i+1]-partials[i]);
             out.partials[t]=v>0?v:0; out.total+=out.partials[t];
         }
-        return out.total>1.e-12 ? out : MaterialMaskedRates{};
+        return out.total>Real(1.e-12) ? out : MaterialMaskedRatesT<Real>{};
     }
 };
+using MaterialNuclearRateView = MaterialNuclearRateViewT<double>;
 class MaterialNuclearRates {
 public:
     // Explicit TOPAS-pinned water composition required. Rounded Schneider

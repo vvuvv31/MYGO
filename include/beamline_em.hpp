@@ -1,5 +1,6 @@
 #pragma once
 #include "unrestricted_csda.hpp"
+#include "device_precision.hpp"
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -15,9 +16,10 @@ struct BeamlineEmRecord { std::uint32_t offset,count; };
 struct BeamlineEmNode { float energy,stopping,ion_variance,universal_variance; };
 static_assert(sizeof(BeamlineEmMaterial)==12 && sizeof(BeamlineEmSpecies)==12 &&
               sizeof(BeamlineEmRecord)==8 && sizeof(BeamlineEmNode)==16);
-struct BeamlineEmPoint {
+template<class Real>
+struct BeamlineEmPointT {
     const BeamlineEmNode* nodes{};
-    const double* ranges{};
+    const Real* ranges{};
     std::uint32_t count{};
     BeamlineEmMaterial material{};
     float density_scale{1.f}; // recoil mass-stopping bank: actual density; beamline: 1
@@ -68,23 +70,27 @@ struct BeamlineEmPoint {
         return mean_loss_with_range(e,path,range(e));
     }
 };
-struct BeamlineEmView {
+template<class Real>
+struct BeamlineEmViewT {
     const BeamlineEmMaterial* materials{};
     const BeamlineEmSpecies* species{};
     const BeamlineEmRecord* records{};
     const BeamlineEmNode* nodes{};
-    const double* ranges{};
+    const Real* ranges{};
     unsigned species_count{};
     int projectile(int z,int a) const {
         for(unsigned i=0;i<species_count;++i)if(species[i].z==unsigned(z)&&species[i].a==unsigned(a))return i;
         return -1;
     }
-    BeamlineEmPoint at(unsigned material,int ion) const {
+    BeamlineEmPointT<Real> at(unsigned material,int ion) const {
         if(material>=2 || ion<0 || unsigned(ion)>=species_count)return {};
         const auto r=records[material*species_count+ion];
         return {nodes+r.offset,ranges+r.offset,r.count,materials[material]};
     }
 };
+using BeamlineEmPoint = BeamlineEmPointT<DeviceReal>;
+using BeamlineEmView = BeamlineEmViewT<DeviceReal>;
+
 struct BeamlineEmPackage {
     std::vector<BeamlineEmMaterial> materials;
     std::vector<BeamlineEmSpecies> species;
@@ -92,6 +98,6 @@ struct BeamlineEmPackage {
     std::vector<BeamlineEmNode> nodes;
     std::vector<double> ranges;
     static BeamlineEmPackage load(const std::filesystem::path&);
-    BeamlineEmView view() const {return {materials.data(),species.data(),records.data(),nodes.data(),ranges.data(),unsigned(species.size())};}
+    BeamlineEmViewT<double> view() const {return {materials.data(),species.data(),records.data(),nodes.data(),ranges.data(),unsigned(species.size())};}
 };
 }

@@ -30,7 +30,7 @@
         copy_into(elastic_energy, elastic_energy_host);
     }
 
-    std::array<double, kHistEnergySlotCount * kHistoryLedgerShards> hist_energy_host{};
+    std::array<DeviceReal, kHistEnergySlotCount * kHistoryEnergyShards> hist_energy_host{};
     std::array<std::uint64_t, kHistCountSlotCount * kHistoryLedgerShards> hist_count_host{};
     copy_into(hist_energy_ledger_device, hist_energy_host);
     copy_into(hist_count_ledger_device, hist_count_host);
@@ -279,8 +279,8 @@
 
     const auto sum_hist_energy = [&](HistoryEnergySlot slot) {
         double acc = 0.0;
-        const std::size_t base = static_cast<std::size_t>(slot) * kHistoryLedgerShards;
-        for (std::size_t s = 0; s < kHistoryLedgerShards; ++s) acc += hist_energy_host[base + s];
+        const std::size_t base = static_cast<std::size_t>(slot) * kHistoryEnergyShards;
+        for (std::size_t s = 0; s < kHistoryEnergyShards; ++s) acc += hist_energy_host[base + s];
         return acc;
     };
     const auto sum_hist_count = [&](HistoryCountSlot slot) {

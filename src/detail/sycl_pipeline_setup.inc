@@ -11,8 +11,6 @@
     RuntimeScope runtime_transport("transport_total");
     RuntimeScope runtime_setup("transport_setup_including_upload");
     config.validate();
-    if (device_name != "cuda" && device_name != "intel")
-        throw std::invalid_argument("device must be cuda or intel");
     std::cout<<"[transport-profile] requested="<<config.transport_profile
              <<" compiled_kernel="<<(BroadBeam?("broadbeam_fe"):"reference_detailed")<<"\n";
     if (!(context != nullptr && context->impl_->schneider_device.valid))
@@ -79,10 +77,7 @@
                                   : make_sycl_queue(resolved_device_name);
     auto& queue = local_queue;
     const auto device = queue.get_device();
-    const auto expected_backend = device_name == "cuda"
-        ? sycl::backend::ext_oneapi_cuda : sycl::backend::ext_oneapi_level_zero;
-    if (!device.is_gpu() || queue.get_backend() != expected_backend ||
-        (device_name == "intel" && device.get_info<sycl::info::device::vendor_id>() != 0x8086))
+    if (!matches_gpu_backend(device, device_name))
         throw std::invalid_argument("Transport queue does not match requested GPU backend");
 
     const auto device_memory_budget_bytes =
@@ -152,7 +147,7 @@
         TransportResult::species_ledger_species_count *
         TransportResult::species_ledger_metric_count;
     float* ion_species_energy_device = nullptr;
-    // grid_deposited_in/out are stored in 64-way sharded hist_energy_ledger_device.
+    // grid_deposited_in/out are stored in the sharded history-energy ledger.
     constexpr std::size_t kIonSpeciesTerminalSlots =
         IonSpeciesLedgerSchema::species_count *
         IonSpeciesLedgerSchema::terminal_reason_count;
@@ -606,12 +601,12 @@
         recoil_stopping={keys,se,sv,static_cast<std::uint32_t>(stop.keys.size()/2),static_cast<std::uint32_t>(stop.energies.size())};
         if (all_elastic_resident && all_elastic_resident->contains("recoil_full_nodes") && all_elastic_resident->contains("recoil_full_ranges")) {
             recoil_stopping.full_nodes = all_elastic_resident->get<BeamlineEmNode>("recoil_full_nodes");
-            recoil_stopping.full_ranges = all_elastic_resident->get<double>("recoil_full_ranges");
+            recoil_stopping.full_ranges = all_elastic_resident->get<DeviceReal>("recoil_full_ranges");
         } else {
             // Integrate the actual full total-stopping recoil response, so Urban
             // never queries its separate restricted-loss vectors for these ions.
             std::vector<BeamlineEmNode> full_nodes(stop.values.size());
-            std::vector<double> full_ranges(stop.values.size());
+            std::vector<DeviceReal> full_ranges(stop.values.size());
             const auto ne=stop.energies.size();
             for(unsigned p=0;p<stop.keys.size()/2;++p)for(unsigned m=0;m<26;++m) {
                 const auto base=(p*26+m)*ne;double range=0;
@@ -622,7 +617,8 @@
                     else range+=linear_stopping_path(double(energy)-full_nodes[base+j-1].energy,
                         double(full_nodes[base+j-1].stopping),double(sp));
                     full_ranges[base+j]=range;
-                    if(!std::isfinite(range) || !(range>0) || (j&&full_ranges[base+j]<=full_ranges[base+j-1]))
+                    if(!std::isfinite(full_ranges[base+j]) || !(full_ranges[base+j]>0) ||
+                       (j&&full_ranges[base+j]<=full_ranges[base+j-1]))
                         throw std::runtime_error("Invalid unrestricted recoil CSDA range");
                 }
             }
@@ -648,7 +644,7 @@
         auto* e = upload_el("elastic_energies", bank.energies);
         auto* r = upload_el("elastic_rates", bank.rates);
         auto* a = upload_el("elastic_samples", bank.samples);
-        std::vector<double> masses_vec(bank.masses.begin(), bank.masses.begin() + 18);
+        std::vector<DeviceReal> masses_vec(bank.masses.begin(), bank.masses.begin() + 18);
         auto* m = upload_el("elastic_masses", masses_vec);
         elastic_audit = alloc_scratch_zeroed.template operator()<std::uint32_t>("el_audit", 12);
         elastic_energy = alloc_scratch_zeroed.template operator()<float>("el_energy", 3);
@@ -700,12 +696,13 @@
                 throw std::runtime_error("Full beamline EM lacks a native Cu fragment");
         if(retain_physics_device)beamline_em_resident=resident_tables(context->impl_->resident_beamline_em,
             input_cache_key(config.minibeam_em_package_file),"beamline-em");
+        const std::vector<DeviceReal> beamline_ranges(p.ranges.begin(), p.ranges.end());
         beamline_em = {
             upload_table(beamline_em_resident, "materials", p.materials),
             upload_table(beamline_em_resident, "species", p.species),
             upload_table(beamline_em_resident, "records", p.records),
             upload_table(beamline_em_resident, "nodes", p.nodes),
-            upload_table(beamline_em_resident, "ranges", p.ranges),
+            upload_table(beamline_em_resident, "ranges", beamline_ranges),
             unsigned(p.species.size())};
         std::cout<<"[beamline-em] unrestricted electronic mean/range/dispersion; species="<<p.species.size()<<'\n';
     }
@@ -983,7 +980,7 @@
     }
     const auto enable_secondary_transport = config.enable_secondary_transport;
     auto* hist_energy_ledger_device =
-        alloc_scratch_zeroed.template operator()<double>("hist_en_ledger", kHistEnergySlotCount * kHistoryLedgerShards);
+        alloc_scratch_zeroed.template operator()<DeviceReal>("hist_en_ledger", kHistEnergySlotCount * kHistoryEnergyShards);
     auto* hist_count_ledger_device =
         alloc_scratch_zeroed.template operator()<std::uint64_t>("hist_cnt_ledger", kHistCountSlotCount * kHistoryLedgerShards);
     auto* minibeam_event_counts_device = (!BroadBeam && config.enable_minibeam)
@@ -1093,7 +1090,7 @@
     const auto enable_secondary_energy_straggling = config.enable_secondary_energy_straggling;
 
     const auto water_density_g_per_cm3 = static_cast<float>(config.water_density_g_per_cm3);
-    const auto active_water_radiation_length = use_unified_water
+    const DeviceReal active_water_radiation_length = use_unified_water
         ? schneider_ct_device_ctx.water_radiation_length_g_cm2 : water_radiation_length_g_per_cm2;
     const auto enable_multiple_scattering = BroadBeam || config.enable_multiple_scattering;
     const auto enable_ct_material_mcs = config.enable_ct_material_mcs;

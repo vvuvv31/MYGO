@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -12,8 +13,11 @@ namespace carbon {
 inline std::string input_cache_key(const std::filesystem::path& path) {
     auto key = std::filesystem::absolute(path).lexically_normal().string();
     const auto append = [&](const std::filesystem::path& p) {
+        const auto timestamp = std::filesystem::last_write_time(p).time_since_epoch();
+        const auto seconds = std::chrono::floor<std::chrono::seconds>(timestamp);
+        const auto nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(timestamp - seconds);
         key += "|" + std::to_string(std::filesystem::file_size(p)) + ":" +
-            std::to_string(std::filesystem::last_write_time(p).time_since_epoch().count());
+            std::to_string(seconds.count()) + ":" + std::to_string(nanos.count());
     };
     append(path);
     return key;

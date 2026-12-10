@@ -4,6 +4,10 @@
 #include <stdexcept>
 #include <string_view>
 #include <cmath>
+#if defined(MYGO_ADAPTIVECPP_METAL)
+#include <locale>
+#include <sstream>
+#endif
 namespace carbon {
 namespace {
 std::uint64_t integer(std::string_view value) {
@@ -14,9 +18,19 @@ std::uint64_t integer(std::string_view value) {
     return n;
 }
 double real(std::string_view value) {
+#if defined(MYGO_ADAPTIVECPP_METAL)
+    // macOS libc++ does not export floating-point std::from_chars.
+    std::istringstream input{std::string(value)};
+    input.imbue(std::locale::classic());
+    double n{};
+    if (value.starts_with('+') || !(input >> std::noskipws >> n) ||
+        !input.eof() || !std::isfinite(n))
+        throw std::invalid_argument("Invalid finite number: "+std::string(value));
+#else
     double n{};const auto [end,error]=std::from_chars(value.data(),value.data()+value.size(),n);
     if(error!=std::errc{} || end!=value.data()+value.size() || !std::isfinite(n))
         throw std::invalid_argument("Invalid finite number: "+std::string(value));
+#endif
     return n;
 }
 }

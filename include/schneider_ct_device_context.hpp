@@ -1,20 +1,12 @@
 #pragma once
 
 #include "transport_config.hpp"
+#include "device_precision.hpp"
 #include "schneider_target_sampler.hpp"
 #include "inelastic_package_v3.hpp"
 #include "material_nuclear_rates.hpp"
 
 #include <cstdint>
-
-namespace sycl {
-inline namespace _V1 {
-class queue;
-}
-}
-namespace carbon::detail {
-struct DeviceMemoryTracker;
-}
 
 namespace carbon {
 
@@ -22,8 +14,8 @@ struct SchneiderCtDeviceContext {
     // Active physics mode
     MaterialPhysicsMode mode{MaterialPhysicsMode::Water};
     bool unified_water{false};
-    MaterialNuclearRateView water_primary_rates{}, water_secondary_rates{};
-    double water_radiation_length_g_cm2{};
+    MaterialNuclearRateViewT<DeviceReal> water_primary_rates{}, water_secondary_rates{};
+    DeviceReal water_radiation_length_g_cm2{};
 
     [[nodiscard]] bool uses_cinel03() const noexcept {
         return is_schneider_ct() || unified_water;

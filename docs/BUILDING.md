@@ -2,7 +2,7 @@
 
 MYGO is a C++20 / SYCL GPU Monte Carlo engine compiled ahead-of-time (AOT) with Intel oneAPI `icpx`. It supports both **NVIDIA CUDA GPUs** and **Intel Arc GPUs** from a single codebase.
 
-> **Note:** PTX-only (CUDA) and SPIR-V/JIT-only (Intel GPU) builds are not supported. You must specify your target GPU architecture at CMake configure time.
+> **Note:** PTX-only (CUDA) and SPIR-V/JIT-only (Intel GPU) builds are not supported. You must specify your target GPU architecture at CMake configure time for these oneAPI builds. The [experimental Apple GPU build](#7-experimental-apple-gpu-adaptivecppmetal) uses a separate toolchain.
 
 ---
 
@@ -14,6 +14,7 @@ MYGO is a C++20 / SYCL GPU Monte Carlo engine compiled ahead-of-time (AOT) with 
 - [4. CMake Build Options](#4-cmake-build-options)
 - [5. Download Physics Assets](#5-download-physics-assets)
 - [6. Runtime Environment Checklist](#6-runtime-environment-checklist)
+- [7. Experimental Apple GPU](#7-experimental-apple-gpu-adaptivecppmetal)
 
 ---
 
@@ -212,3 +213,56 @@ export SYCL_UR_USE_LEVEL_ZERO_V2=0
 export CUDA_DISABLE_PTX_JIT=1
 export ONEAPI_DEVICE_SELECTOR=level_zero:gpu
 ```
+
+## 7. Experimental Apple GPU (AdaptiveCpp/Metal)
+
+This opt-in build requires Apple Silicon, an Xcode SDK with Metal 4, and a
+[Metal-enabled AdaptiveCpp installation](https://adaptivecpp.github.io/AdaptiveCpp/install-metal/)
+built with `WITH_METAL_BACKEND=ON` and generic SSCP support. Check that
+`acpp-info` lists a Metal GPU before building MYGO. The oneAPI builds above
+remain the default.
+
+For AdaptiveCpp commit `05bad0537d22c6f4dfc72af60b47ac20ff88df7e` with LLVM
+20, apply [the Metal compatibility patch](../tools/adaptivecpp-metal-llvm20.patch)
+to the AdaptiveCpp checkout before building it:
+
+```bash
+git -C /path/to/AdaptiveCpp apply "$PWD/tools/adaptivecpp-metal-llvm20.patch"
+```
+
+The patch lowers unsupported LLVM intrinsics without removing floating-point
+checks or fused multiply-adds. It also compiles for the requested work-group
+size and avoids the Apple shader optimizer's allocation failure on large
+transport kernels. It does not disable AdaptiveCpp's LLVM optimizations.
+
+Start with the proton broadbeam pipeline:
+
+```bash
+cmake -S . -B build-metal \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DAdaptiveCpp_DIR=/path/to/adaptivecpp/lib/cmake/AdaptiveCpp \
+  -DMYGO_ADAPTIVECPP_METAL=ON \
+  -DCARBON_ENABLE_PROTON_MINIBEAM=OFF \
+  -DCARBON_ENABLE_CARBON_BROADBEAM=OFF \
+  -DCARBON_ENABLE_CARBON_MINIBEAM=OFF \
+  -DCARBON_ENABLE_GENERIC=OFF
+cmake --build build-metal --target mygo -j 4
+
+mkdir -p tmp
+sed 's/^device: cuda$/device: metal/' examples/proton_water_broadbeam.yaml \
+  > tmp/proton_water_broadbeam_metal.yaml
+build-metal/mygo --config tmp/proton_water_broadbeam_metal.yaml --histories 128
+```
+
+Run from the repository root with the physics assets from section 5. MYGO
+requires `device: metal` for this build and does not fall back to the CPU.
+The first run can spend several minutes compiling Metal shaders before it
+writes any dose files.
+
+Metal uses FP32 for device-side transport mathematics, table views, and
+energy accumulation. The host still reads the original table formats, reduces
+the energy shards in FP64, and applies the existing quality gates. Expect
+numerical differences from oneAPI; before comparing results, check the energy
+ledger and queue/lookup audits, then compare dose profiles using the same input
+data and histories. This backend is experimental, not a validated replacement
+for the oneAPI results.

@@ -1,4 +1,5 @@
 #pragma once
+#include "device_precision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +16,7 @@ constexpr double highland_energy_constant_MeV = 13.6;
 // 25 exact Schneider section mass radiation lengths (g/cm^2), derived from
 // the TOPAS/Geant4 11.03.p02 material truth product:
 // X0_mass = X0_length [cm] * density [g/cm^3].
-inline constexpr double kSchneiderSectionRadiationLengthGPerCm2[25] = {
+inline constexpr DeviceReal kSchneiderSectionRadiationLengthGPerCm2[25] = {
     36.608976, // sec 0  (HU -975, Air)
     36.527496, // sec 1  (HU -535, Lung)
     42.079618, // sec 2  (HU -102, Adipose tissue)
@@ -49,10 +50,10 @@ inline constexpr double kSchneiderSectionRadiationLengthGPerCm2[25] = {
 // section_id >= 25 falls back to water defensively; upstream launch-time
 // validation rejects Schneider voxel material_id >= 25, so the fallback
 // must never trigger in a valid Schneider run.
-constexpr double select_transport_radiation_length_g_per_cm2(
+constexpr DeviceReal select_transport_radiation_length_g_per_cm2(
     const bool ct_sections_are_schneider, const bool in_ct,
     const unsigned section_id, const bool enable_ct_material_mcs,
-    const double fallback_water_x0) noexcept {
+    const DeviceReal fallback_water_x0) noexcept {
     if (enable_ct_material_mcs && in_ct && ct_sections_are_schneider) {
         if (section_id < 25U) {
             return kSchneiderSectionRadiationLengthGPerCm2[section_id];

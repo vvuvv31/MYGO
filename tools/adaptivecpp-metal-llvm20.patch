@@ -1,0 +1,114 @@
+diff --git a/src/compiler/llvm-to-backend/metal/Emitter.cpp b/src/compiler/llvm-to-backend/metal/Emitter.cpp
+index 2108f3e..79dfb10 100644
+--- a/src/compiler/llvm-to-backend/metal/Emitter.cpp
++++ b/src/compiler/llvm-to-backend/metal/Emitter.cpp
+@@ -254,6 +254,26 @@ device uint* constant __acpp_sscp_metal_atomic64_lock_base [[buffer(2)]];
+   emitIntrinsicHelpers();
+   emitGlobalConstants();
+
++  os << R"__(
++inline bool __acpp_metal_fpclass_f32(float value, uint mask) {
++  uint bits = as_type<uint>(value);
++  uint magnitude = bits & 0x7fffffffu;
++  bool negative = (bits >> 31u) != 0u;
++  uint category;
++  if (magnitude > 0x7f800000u)
++    category = (bits & 0x00400000u) ? 0x002u : 0x001u;
++  else if (magnitude == 0x7f800000u)
++    category = negative ? 0x004u : 0x200u;
++  else if (magnitude == 0u)
++    category = negative ? 0x020u : 0x040u;
++  else if (magnitude < 0x00800000u)
++    category = negative ? 0x010u : 0x080u;
++  else
++    category = negative ? 0x008u : 0x100u;
++  return (mask & category) != 0u;
++}
++)__";
++
+   auto callGraph = buildCallGraph();
+   auto sortedFunctions = topologicalSort(callGraph);
+
+@@ -489,7 +509,7 @@ bool MetalEmitter::emitSignature(Function& F) {
+
+   bool useArgStruct = isKernel && F.arg_size() > opt.maxArgsForFlatMode;
+   if (isKernel) {
+-    os << "[[kernel]] ";
++    os << "[[kernel]] __attribute__((optnone)) ";
+   }
+
+   std::string returnType = isKernel ? "void" : mapType(F.getReturnType());
+@@ -686,6 +706,23 @@ bool MetalEmitter::emitNode(const Node& node, int level) {
+   return success;
+ }
+
++// Structuring the control flow can introduce PHIs whose only possible
++// values are null or undefined. They can feed a pointer in any address space.
++static bool isNullOrUndefPointer(const Value* value,
++                                 std::unordered_set<const Value*>& visited) {
++  if (isa<ConstantPointerNull, UndefValue, PoisonValue>(value))
++    return true;
++  const auto* phi = dyn_cast<PHINode>(value);
++  if (!phi)
++    return false;
++  if (!visited.insert(value).second)
++    return true;
++  for (const Value* incoming : phi->incoming_values())
++    if (!isNullOrUndefPointer(incoming, visited))
++      return false;
++  return true;
++}
++
+ bool MetalEmitter::emitBasicBlock(const BasicBlock* BB, int level) {
+   const Instruction *TI = BB->getTerminator();
+   bool success = true;
+@@ -704,7 +741,11 @@ bool MetalEmitter::emitBasicBlock(const BasicBlock* BB, int level) {
+     if (it != phiIncomingFromBlock.end()) {
+       const Value *V = it->second;
+       if (!isa<UndefValue>(V) && !isa<PoisonValue>(V)) {
+-        os << indent(level) << valueName(PHI) << "_in = " << emitExpr(V) << ";\n";
++        std::unordered_set<const Value*> visited;
++        const bool useNull = PHI->getType()->isPointerTy() &&
++            mapType(PHI) != mapType(V) && isNullOrUndefPointer(V, visited);
++        os << indent(level) << valueName(PHI) << "_in = "
++           << (useNull ? "nullptr" : emitExpr(V)) << ";\n";
+       } else {
+         os << indent(level) << valueName(PHI) << "_in = /* undef */ 0;\n";
+       }
+@@ -1318,6 +1359,14 @@ bool MetalEmitter::emitCallInstruction(const CallInst* CI, const std::string& na
+   }
+
+   std::string calleeName = callee->getName().str();
++  // These intrinsics can survive the final LLVM optimization pipeline.
++  if (calleeName == "llvm.assume")
++    return true;
++  if (calleeName == "llvm.fma.f32")
++    calleeName = "metal::fma";
++  if (calleeName == "llvm.is.fpclass.f32")
++    calleeName = "__acpp_metal_fpclass_f32";
++
+
+   if (calleeName.find("__acpp_sscp_metal") == 0) {
+     return emitMetalInlineCall(CI, name, level);
+diff --git a/src/runtime/metal/metal_queue.cpp b/src/runtime/metal/metal_queue.cpp
+index 1bbdb77..ac99e22 100644
+--- a/src/runtime/metal/metal_queue.cpp
++++ b/src/runtime/metal/metal_queue.cpp
+@@ -138,10 +138,15 @@ result launch_kernel_from_library(
+   }
+
+   NS::Error* error = nullptr;
+-  NS::SharedPtr<MTL::ComputePipelineState> pipeline_state = NS::TransferPtr(device->newComputePipelineState(function.get(), &error));
++  // Compile for the actual SYCL work-group size instead of the device maximum.
++  auto descriptor = NS::TransferPtr(MTL::ComputePipelineDescriptor::alloc()->init());
++  descriptor->setComputeFunction(function.get());
++  descriptor->setMaxTotalThreadsPerThreadgroup(group_size.size());
++  auto pipeline_state = NS::TransferPtr(device->newComputePipelineState(
++      descriptor.get(), MTL::PipelineOptionNone, nullptr, &error));
+
+   if (error || !pipeline_state) {
+-    std::string error_msg = "metal: Failed to create compute pipeline state";
++    std::string error_msg = "metal: Failed to create compute pipeline state for " + entry;
+     if (error && error->localizedDescription()) {
+       error_msg += ": ";
+       error_msg += error->localizedDescription()->utf8String();

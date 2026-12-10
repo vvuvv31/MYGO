@@ -167,7 +167,7 @@
                                 }
                             }
                             if (hist_energy_ledger_device != nullptr) {
-                                hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<double>(frag.energy_MeV));
+                                hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(frag.energy_MeV));
                                 schneider_energy_add_device(
                                     schneider_diag_device,
                                     SchneiderDiagSlot::SecondaryDepositedMicroMeV,
@@ -204,7 +204,7 @@
                         const bool generic_recoil=
                             charged_sp_idx<0 && recoil_sp_idx>=0;
                         if (charged_sp_idx < 0 && !generic_recoil) {
-                            hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<double>(sycl::fmax(0.0F, frag.energy_MeV)));
+                            hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<DeviceReal>(sycl::fmax(0.0F, frag.energy_MeV)));
                             return;
                         }
                         bool sec_terminal_recorded = false;
@@ -214,8 +214,8 @@
                         // before suspend/terminal handling (resume state unchanged).
                         float sec_dep_pending_MeV = 0.0F;
                         std::uint64_t sec_diag_dep_pending_uMeV = 0;
-                        double sec_grid_in_pending_MeV = 0.0, sec_grid_out_pending_MeV = 0.0;
-                        double he4_audit[4]{};
+                        DeviceReal sec_grid_in_pending_MeV = 0.0F, sec_grid_out_pending_MeV = 0.0F;
+                        DeviceReal he4_audit[4]{};
                         float sec_e = frag.energy_MeV;
                         float sec_x = frag.pos_x_mm;
                         float sec_y = frag.pos_y_mm;
@@ -930,7 +930,7 @@
                                         // ROI diagnostic will not close.
 
                                         if (hist_energy_ledger_device != nullptr) {
-                                            hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<double>(local_deposit + dE));
+                                            hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(local_deposit + dE));
                                             schneider_energy_add_device(
                                                 schneider_diag_device,
                                                 SchneiderDiagSlot::SecondaryDepositedMicroMeV,
@@ -1076,7 +1076,7 @@
                                                 }
 
                                                 if (hist_energy_ledger_device != nullptr) {
-                                                    hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<double>(product.kinetic_energy_MeV));
+                                                    hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(product.kinetic_energy_MeV));
                                                     schneider_energy_add_device(
                                                         schneider_diag_device,
                                                         SchneiderDiagSlot::SecondaryDepositedMicroMeV,
@@ -1103,7 +1103,7 @@
                                         // contains neutral + unsupported + Q;
                                         // split slots are informational only.
                                         const float sec_untracked_MeV = sycl::fmax(0.0F, sec_e - local_deposit - sec_charged_accounted_MeV);
-                                        if (sec_untracked_MeV > 0.0F) hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<double>(sec_untracked_MeV));
+                                        if (sec_untracked_MeV > 0.0F) hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<DeviceReal>(sec_untracked_MeV));
                                         sec_e = 0.0F;
                                         break;
                                     } else {
@@ -1119,7 +1119,7 @@
                                             schneider_hazard_total_rate,
                                             schneider_hazard_step_mm, sec_e,
                                             frag.energy_MeV);
-                                        hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<double>(sec_e));
+                                        hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<DeviceReal>(sec_e));
                                         // cur_voxel is out of scope on the miss
                                         // path: recompute the collision voxel
                                         // with the same formula for both the
@@ -1145,7 +1145,7 @@
                                             }
                                         }
                                         if (hist_energy_ledger_device != nullptr) {
-                                            hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<double>(dE));
+                                            hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(dE));
                                             schneider_energy_add_device(
                                                 schneider_diag_device,
                                                 SchneiderDiagSlot::SecondaryDepositedMicroMeV, dE);
@@ -1209,7 +1209,7 @@
                             if (hist_energy_ledger_device != nullptr) {
                                 sec_dep_pending_MeV += dE;
                                 if (dE > 0.0F)
-                                    sec_diag_dep_pending_uMeV += static_cast<std::uint64_t>(static_cast<double>(dE) * 1.0e6);
+                                    sec_diag_dep_pending_uMeV += static_cast<std::uint64_t>(static_cast<DeviceReal>(dE) * DeviceReal(1.0e6));
                                 if (sycl::isfinite(dE) && dE > 0.0F) {
                                     if (source_voxel_continuous_loss ? continuous_step_voxel>=0 : com_voxel>=0) sec_grid_in_pending_MeV += dE;
                                     else sec_grid_out_pending_MeV += dE;
@@ -1328,7 +1328,7 @@
                                     ion_species_energy_add_device(ion_species_energy_device,ledger_species_idx,8U,recoil);
                                 }else if(recoil>energy_cutoff_MeV){
                                     atomic_add_relaxed<std::uint32_t>(elastic_audit[3], 1);
-                                    hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<double>(recoil));
+                                    hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<DeviceReal>(recoil));
                                     ion_species_energy_add_device(ion_species_energy_device,ledger_species_idx,8U,recoil);
                                 }else if(recoil>0){
                                     atomic_add_relaxed<float>(elastic_energy[0], recoil);
@@ -1340,7 +1340,7 @@
                                         atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[v], static_cast<DoseAtomicT>(recoil));
 
                                     }
-                                    hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<double>(recoil));
+                                    hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(recoil));
                                     grid_deposit_split_sharded_device(hist_energy_ledger_device, frag.parent_history,inside,recoil);
                                     schneider_energy_add_device(schneider_diag_device,SchneiderDiagSlot::SecondaryDepositedMicroMeV,recoil);
                                     ion_species_energy_add_device(ion_species_energy_device,ledger_species_idx,3U,recoil);
@@ -1354,13 +1354,13 @@
                         }
 
                         {
-                            if (sec_dep_pending_MeV != 0.0F) hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<double>(sec_dep_pending_MeV));
+                            if (sec_dep_pending_MeV != 0.0F) hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(sec_dep_pending_MeV));
                             if (sec_diag_dep_pending_uMeV != 0U)
                                 schneider_diag_add_device(schneider_diag_device,
                                     SchneiderDiagSlot::SecondaryDepositedMicroMeV, sec_diag_dep_pending_uMeV);
-                            if (sec_grid_in_pending_MeV != 0.0)
+                            if (sec_grid_in_pending_MeV != 0.0F)
                                 hist_energy_add_device(hist_energy_ledger_device, kHistGridDepositedIn, frag.parent_history, sec_grid_in_pending_MeV);
-                            if (sec_grid_out_pending_MeV != 0.0)
+                            if (sec_grid_out_pending_MeV != 0.0F)
                                 hist_energy_add_device(hist_energy_ledger_device, kHistGridDepositedOut, frag.parent_history, sec_grid_out_pending_MeV);
                             if (local_fe_route_steps != 0U) {
                                 const auto route_slot =
@@ -1375,7 +1375,7 @@
                                 local_fe_route_steps = 0;
                             }
                             sec_dep_pending_MeV = 0.0F;sec_diag_dep_pending_uMeV = 0;
-                            sec_grid_in_pending_MeV = sec_grid_out_pending_MeV = 0.0;
+                            sec_grid_in_pending_MeV = sec_grid_out_pending_MeV = 0.0F;
                         }
                         if(segment_paused){
                             SecondaryResumeState saved;
@@ -1448,7 +1448,7 @@
                                     static_cast<std::uint32_t>(IonSpeciesLedgerSchema::step_limit));
                                 sec_terminal_recorded = true;
                                 if (hist_energy_ledger_device != nullptr) {
-                                    hist_energy_add_device(hist_energy_ledger_device, kHistEscaped, frag.parent_history, static_cast<double>(sec_e));
+                                    hist_energy_add_device(hist_energy_ledger_device, kHistEscaped, frag.parent_history, static_cast<DeviceReal>(sec_e));
                                     schneider_energy_add_device(
                                         schneider_diag_device,
                                         SchneiderDiagSlot::SecondaryEscapedMicroMeV, sec_e);
@@ -1504,7 +1504,7 @@
                                     }
                                 }
                                 if (hist_energy_ledger_device != nullptr) {
-                                    hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<double>(sec_e));
+                                    hist_energy_add_device(hist_energy_ledger_device, kHistDeposited, frag.parent_history, static_cast<DeviceReal>(sec_e));
                                     schneider_energy_add_device(
                                         schneider_diag_device,
                                         SchneiderDiagSlot::SecondaryDepositedMicroMeV, sec_e);
@@ -1520,7 +1520,7 @@
                                 sec_terminal_recorded = true;
                                 if (hist_energy_ledger_device != nullptr) {
                                 // Escaped phantom boundaries
-                                hist_energy_add_device(hist_energy_ledger_device, kHistEscaped, frag.parent_history, static_cast<double>(sec_e));
+                                hist_energy_add_device(hist_energy_ledger_device, kHistEscaped, frag.parent_history, static_cast<DeviceReal>(sec_e));
                                 schneider_energy_add_device(
                                     schneider_diag_device,
                                     SchneiderDiagSlot::SecondaryEscapedMicroMeV, sec_e);
