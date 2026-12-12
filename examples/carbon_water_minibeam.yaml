@@ -89,7 +89,7 @@ enable_secondary_transport: true
 enable_secondary_energy_straggling: false
 secondary_species_grouping: true
 secondary_step_chunking: true
-history_chunk_size: 10000
+history_chunk_size: 524288
 all_ion_elastic_file: data/medium/nuclear_elastic_all_ion.bin
 elastic_recoil_stopping_file: data/medium/recoil_stopping_total_carbon.bin
 minibeam_air_urban_package_file: data/beamline/mcs_urban_air.bin

@@ -42,7 +42,7 @@ em_package_file: data/medium/em_continuous.bin
 enable_energy_straggling: true
 enable_secondary_energy_straggling: false
 ct_secondary_exact_faces: true
-history_chunk_size: 98304
+history_chunk_size: 524288
 secondary_species_grouping: true
 secondary_step_chunking: true
 all_ion_elastic_file: data/medium/nuclear_elastic_all_ion.bin

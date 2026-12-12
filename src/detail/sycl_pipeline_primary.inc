@@ -1782,7 +1782,11 @@
                     queue.fill(copper_primary_child_counts+1,0U,1);
                     queue.fill(child_count,0U,1);
                     queue.fill(child_histogram,0U,child_buckets);
-                    launch_children(std::true_type{},round!=0,remaining<8192 || round>=64?100000U:64U,remaining);
+                    // Group the initially mixed Cu products early, before long tracks
+                    // spend a full segment sharing lanes with short-lived fragments.
+                    const unsigned segment_steps = (remaining < 8192 || round >= 64)
+                        ? 100000U : (round == 0 ? 4U : 64U);
+                    launch_children(std::true_type{}, round != 0, segment_steps, remaining);
                     queue.copy(child_count,&remaining,1).wait_and_throw();
                     std::cout<<"[copper-child-continuation-round] round="<<round<<" remaining="<<remaining<<" initial="<<count<<"\n";
                     if(remaining) {

@@ -39,7 +39,7 @@ ct_secondary_exact_faces: true
 history_chunk_size: 1048576
 secondary_queue_capacity: 8000000
 secondary_species_grouping: false
-secondary_step_chunking: false
+secondary_step_chunking: true
 urban_mcs_package_file: data/medium/mcs_urban.bin
 urban_water_half_width_mm: 2000
 secondary_local_deposit_cutoff_MeV: 0.1
