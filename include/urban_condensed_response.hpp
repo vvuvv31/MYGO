@@ -1,5 +1,5 @@
 #pragma once
-// Joint angle/displacement/path response for C12 Urban transport in Water_75eV.
+// Joint angle/displacement/path response for C12 Urban transport in G4_WATER (I = 78 eV).
 // Binary identity/grids/shapes are checked; no checksum or sidecar is used.
 #include <algorithm>
 #include <cmath>
@@ -45,8 +45,10 @@ struct UrbanCondensedResponsePackage {
      !h.nt||h.nt>1024||!h.na||h.na>1024||!h.nb||h.nb>1024||!h.ntq||h.ntq>65536||
      !h.naq||h.naq>1024||!h.nbq||h.nbq>1024||!h.nsq||h.nsq>1024||
      h.branches<h.ne*h.nh||h.branches>2*h.ne*h.nh||h.floats>500000000||h.probability_energies<2||h.probability_energies>4096||h.reserved!=0||
-     !std::isfinite(h.density+h.excitation+h.zeff+h.radlen+h.mass+h.coeff1+h.coeff2)||h.density!=1.f||h.excitation!=75e-6f||!(h.zeff>0&&h.radlen>0&&h.mass>0&&h.coeff1>0&&h.coeff2>0))
+     !std::isfinite(h.density+h.excitation+h.zeff+h.radlen+h.mass+h.coeff1+h.coeff2)||h.density!=1.f||!(h.zeff>0&&h.radlen>0&&h.mass>0&&h.coeff1>0&&h.coeff2>0))
     throw std::runtime_error("Invalid condensed water/C12 package header");
+  if(h.excitation!=78e-6f)
+    throw std::runtime_error("Condensed C12 response requires G4_WATER (I = 78 eV)");
   const std::uint64_t cells=std::uint64_t(h.ne)*h.nh;
   const std::uint64_t bytes=sizeof(h)+4ULL*(h.ne+h.nh)+4ULL*h.probability_energies*(1ULL+h.nh)+sizeof(CondensedNode)*cells+
       sizeof(CondensedBranch)*h.branches+4ULL*h.floats;

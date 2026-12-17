@@ -453,7 +453,7 @@
             }
             grid_storage=cached.grid;
             std::cout<<"[ct-geometry-cache] "<<(hit?"hit":"miss")
-                     <<" medium="<<(enable_ct_grid?"Schneider_CT":"Water_75eV")<<'\n';
+                     <<" medium="<<(enable_ct_grid?"Schneider_CT":"G4_WATER")<<'\n';
         } else grid_storage=make_geometry();
         const auto& grid=*grid_storage;
         if(enable_ct_grid) {

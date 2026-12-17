@@ -75,7 +75,7 @@ list_stages() {
   cat <<'STAGES'
 Available extraction stages (in execution order):
   1. venv                      Create Python venv & install extensions/requirements.txt
-  2. build_native              Build 6 native Geant4 11.3.2 exporters & validate_urban
+  2. build_native              Build native Geant4 11.3.2 exporters and Urban validator
   3. build_topas               Build 5 isolated OpenTOPAS 4.2.3 extension profiles
   4. stage                     Initialize candidate staging root via prepare_staging.py
   5. unified_em                Extract & pack continuous26 ion EM -> data/medium/em_continuous.bin

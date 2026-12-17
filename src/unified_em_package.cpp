@@ -109,6 +109,8 @@ UnifiedEmPackage parse_unified_em(const std::filesystem::path& path) {
         const auto& r=records[i];const auto s=p.species[i%18];
         if(r.z!=s.z || r.a!=s.a || r.node_count<2 || std::uint64_t(r.node_offset)+r.node_count>nodes.size())
             throw std::runtime_error("Invalid unified EM record");
+        if (i < p.species.size() && r.excitation != 78e-6f)
+            throw std::runtime_error("Unified EM reference water requires G4_WATER (I = 78 eV)");
         if (strict) {
             for(float value:std::array{r.mass,r.ratio,r.cut,r.excitation,r.e0,r.spin,r.step_fraction,r.final_range,r.linear_limit,r.is_ion,r.form_factor,r.magnetic_moment2,r.lowest_kinetic,r.peak})
                 if(!std::isfinite(value))throw std::runtime_error("Non-finite unified EM record");

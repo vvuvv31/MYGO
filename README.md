@@ -63,18 +63,18 @@ cmake --build build --target mygo -j 4
 
 ### 2. Download Physics Assets
 
-Download and extract the physics tables from the [latest Release](https://github.com/vvuvv31/MYGO/releases/latest):
+Download and extract the matching [1.1 physics asset bundle](https://github.com/vvuvv31/MYGO/releases/tag/1.1). Its reference water is Geant4 11.3.2 `G4_WATER` ($I = 78$ eV).
 
 ```bash
 export ASSET_DIR="$(dirname "$MYGO_ROOT")/mygo_assets"
-export RELEASE_URL=https://github.com/vvuvv31/MYGO/releases/latest/download
+export RELEASE_URL=https://github.com/vvuvv31/MYGO/releases/download/1.1
 mkdir -p "$ASSET_DIR"
 curl --fail --location --retry 3 "$RELEASE_URL/mygo_physics_assets.tar.gz" \
   --output "$ASSET_DIR/mygo_physics_assets.tar.gz"
 tar -xzf "$ASSET_DIR/mygo_physics_assets.tar.gz" -C "$MYGO_ROOT"
 ```
 
-This unpacks `data/` for all eight presets and LET scoring. Patient/case inputs (CT volumes, beam plans, spot weights) are supplied separately at the paths referenced in [examples/](examples/); keep each case's CT, source plan, spot weights, placement, collimator, and normalization together.
+The bundle provides `data/` for all eight presets and LET scoring. The C12 water minibeam preset uses ordinary Urban. Set `urban_water_condensed_response_file` to enable a condensed response calibrated for `G4_WATER`. Patient/case inputs (CT volumes, beam plans, spot weights) are supplied separately at the paths referenced in [examples/](examples/); keep each case's CT, source plan, spot weights, placement, collimator, and normalization together.
 
 ### 3. Run
 
@@ -139,10 +139,10 @@ CT broadbeam presets use the RT07575 head plan; CT minibeam presets use a separa
 | Component | Broadbeam (Water / CT) | Minibeam (Water) | Minibeam (CT) |
 |---|---|---|---|
 | **Upstream beamline** | None | Upstream air + copper collimator | Upstream air + copper collimator |
-| **Electronic stopping** | Unrestricted $dE/dx$, local ionization; midpoint stopping (short steps) & CSDA range inversion (larger losses); Water reference `Water_75eV` ($I = 75$ eV) | Same | Same |
+| **Electronic stopping** | Unrestricted $dE/dx$, local ionization; midpoint stopping (short steps) & CSDA range inversion (larger losses); Water reference `G4_WATER` ($I = 78$ eV) | Same | Same |
 | **Energy-loss fluctuations** | Enabled for primaries; disabled for secondaries by default | Same | Same |
 | **Nuclear interactions** | Nuclear elastic + inelastic; charged fragments transported, neutrals logged as untracked energy | Same + species-resolved elastic/inelastic in copper | Same + species-resolved elastic/inelastic in copper |
-| **Primary scattering** | Fermi–Eyges (Gaussian core + rare tails) | Urban (C12 water uses `urban_water_condensed_response_file` on covered states) | Urban |
+| **Primary scattering** | Fermi–Eyges (Gaussian core + rare tails) | Urban (C12 water accepts a matching optional condensed response) | Urban |
 | **Secondary scattering** | Fermi–Eyges (Gaussian core + rare tails) | Urban (and species-resolved Urban in copper) | Segmented Fermi–Eyges in CT; species-resolved Urban in copper |
 | **Hard step-length cap** | **1.0 mm** | **0.5 mm** (**0.05 mm** in copper) | **0.5 mm** (**0.05 mm** in copper) |
 

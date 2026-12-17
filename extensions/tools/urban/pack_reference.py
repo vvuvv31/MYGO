@@ -3,9 +3,10 @@ import argparse
 from array import array
 import csv
 import json
+import math
 from pathlib import Path
 import struct
-MATERIALS = ['Water_75eV'] + [f'M{i}' for i in range(25)]
+MATERIALS = ['G4_WATER'] + [f'M{i}' for i in range(25)]
 
 def read_table(path):
     meta = {}
@@ -61,6 +62,8 @@ def main():
                 meta, rows, f = read_table(path)
                 assert meta['ORACLE_STATUS'] == 'VALID_ACTIVE_ION_STEP_CONTEXT'
                 assert meta['loss_context'] == 'native_splines_fixed_step_factor_v2'
+                if m == 'G4_WATER' and not math.isclose(float(meta['excitation_ev']), 78., rel_tol=0., abs_tol=1e-6):
+                    raise ValueError('G4_WATER Urban rows require I = 78 eV')
                 assert int(meta['particle_z']) == z and int(meta['particle_a']) == a
                 mat = [int(meta['section'])] + [float(meta[k]) for k in ['density_g_cm3', 'zeff', 'radlen_mm', 'production_cut_mm']]
                 if si == 0:

@@ -58,7 +58,7 @@
 #include <vector>
 
 namespace {
-#if defined(MAIGO_URBAN_COPPER_ONLY) || defined(MAIGO_URBAN_AIR_ONLY)
+#if defined(MAIGO_URBAN_COPPER_ONLY) || defined(MAIGO_URBAN_AIR_ONLY) || defined(MAIGO_URBAN_WATER_ONLY)
 constexpr int material_count = 1;
 #else
 constexpr int material_count = 26;
@@ -78,14 +78,15 @@ struct MaterialSpec {
   std::vector<double> fractions;
 };
 // M0/M1/M8/M20 are the unchanged benchmark20260912/materials.txt inputs
-// referenced by the reused B3/B4 TOPAS runs. Water uses atomic stoichiometry.
+// referenced by the reused B3/B4 TOPAS runs. Water uses the NIST material.
 const std::array<MaterialSpec, material_count> specs{{
 #ifdef MAIGO_URBAN_AIR_ONLY
   {"G4_AIR", -3, 0.00120479, 85.7, {}, {} }
 #elif defined(MAIGO_URBAN_COPPER_ONLY)
   {"G4_Cu", -2, 8.96, 322., {29}, {1.}}
 #else
-  {"Water_75eV", -1, 1., 75., {}, {}},
+  {"G4_WATER", -1, 1., 78., {}, {}},
+#ifndef MAIGO_URBAN_WATER_ONLY
   {"M0", 0, 0.039323499999999997, 85.682900000000004, {7,8,18}, {0.755,0.232,0.013}},
   {"M1", 1, 0.47004099999999999, 69.692999999999998, {1,6,7,8,15,16,17,11,19}, {0.103,0.105,0.031,0.749,0.002,0.003,0.003,0.002,0.002}},
   {"M2", 2, 0.87491099999999999, 62.000799999999998, {1,6,7,8,16,17,11}, {0.116,0.681,0.002,0.198,0.001,0.001,0.001}},
@@ -111,6 +112,7 @@ const std::array<MaterialSpec, material_count> specs{{
   {"M22", 22, 1.95424, 101.4093, {1,6,7,8,12,15,16,20,11}, {0.036,0.165,0.042,0.432,0.002,0.1,0.003,0.219,0.001}},
   {"M23", 23, 2.4196, 102.7974, {1,6,7,8,12,15,16,20,11}, {0.034,0.155,0.042,0.435,0.002,0.103,0.003,0.225,0.001}},
   {"M24", 24, 4.5524800000000001, 233, {22}, {1.0}}
+#endif
 #endif
 }};
 std::array<G4LogicalVolume*, material_count> logicals{};
@@ -139,17 +141,22 @@ class Detector final : public G4VUserDetectorConstruction {
 #if defined(MAIGO_URBAN_COPPER_ONLY) || defined(MAIGO_URBAN_AIR_ONLY)
       auto* material=nist->FindOrBuildMaterial(s.name);
 #else
-      auto* material=new G4Material(s.name,s.density*density_scale*g/cm3,
-          i==0?2:static_cast<int>(s.z.size()));
-      if(i==0) {
-        auto* h=new G4Element("WaterHydrogen75","Hw75",1.,1.00794*g/mole);
-        auto* o=new G4Element("WaterOxygen75","Ow75",8.,15.9994*g/mole);
-        material->AddElement(h,2); material->AddElement(o,1);
+      G4Material* material;
+      if (s.section == -1) {
+        material = nist->FindOrBuildMaterial(s.name);
+        if (material->GetDensity() != s.density*g/cm3 ||
+            material->GetIonisation()->GetMeanExcitationEnergy() != s.excitation*eV) {
+          throw std::runtime_error("G4_WATER density or excitation energy mismatch");
+        }
+        if (density_scale != 1.) {
+          material = nist->BuildMaterialWithNewDensity("G4_WATER_scaled",s.name,s.density*density_scale*g/cm3);
+        }
       } else {
+        material = new G4Material(s.name,s.density*density_scale*g/cm3,static_cast<int>(s.z.size()));
         for(std::size_t j=0;j<s.z.size();++j)
           material->AddElement(nist->FindOrBuildElement(s.z[j]),s.fractions[j]);
+        material->GetIonisation()->SetMeanExcitationEnergy(s.excitation*eV);
       }
-      material->GetIonisation()->SetMeanExcitationEnergy(s.excitation*eV);
 
 #endif
       auto* lv=new G4LogicalVolume(new G4Box(s.name,40*mm,40*mm,40*mm),material,s.name);

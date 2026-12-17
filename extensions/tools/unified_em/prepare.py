@@ -6,14 +6,18 @@ R=Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from audit_schneider_response_scope import schneider_identity
 import argparse,math
-parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,required=True);parser.add_argument('--runtime-root',help='Path seen by TOPAS; defaults to --output absolute path');args=parser.parse_args()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--output', type=Path, required=True)
+parser.add_argument('--runtime-root', help='Path seen by TOPAS; defaults to --output absolute path')
+parser.add_argument('--water-only', action='store_true', help='Extract only the native G4_WATER reference')
+args = parser.parse_args()
 out=args.output.resolve();remote=args.runtime_root or str(out);out.mkdir(parents=True,exist_ok=True)
 meta=json.loads((R/'extensions/reference/schneider_sections.metadata.json').read_text())['section_manifest']
 species=json.loads((R/'extensions/reference/ion_species.metadata.json').read_text())['species_za']
 identities=[schneider_identity(R/'data/materials/schneider_hu.txt',hu) for hu in range(-1000,2996)]
 elements=['Hydrogen','Carbon','Nitrogen','Oxygen','Magnesium','Phosphorus','Sulfur','Chlorine','Argon','Calcium','Sodium','Potassium','Titanium']
-materials=[dict(name='JEM_W',section=-1,density_g_cm3=1.,material='Water_75eV')];text=''
-for sid in range(25):
+materials=[dict(name='JEM_W',section=-1,density_g_cm3=1.,material='G4_WATER')];text=''
+for sid in range(0 if args.water_only else 25):
  values=[v['density_g_cm3'] for v in identities if v['material_section']==sid]
  # Explicit density nodes, including the existing benchmark material density.
  extra=[v['density_g_cm3'] for v in identities if v['material_section']==sid and v['hu'] in [-1000,-535,100,1250]]
@@ -25,8 +29,6 @@ for sid in range(25):
   text+=f'uv:Ma/{name}/Fractions = {len(pairs)} '+' '.join(str(w) for e,w in pairs)+'\n'
   text+=f'd:Ma/{name}/Density = {rho:.17g} g/cm3\nd:Ma/{name}/MeanExcitationEnergy = {meta[sid]["mean_excitation_energy_eV"]} eV\n'
   materials.append(dict(name=name,section=sid,density_g_cm3=rho))
-# Explicit water composition matches TOPAS Water_75eV reference.
-text+='sv:Ma/JEM_W/Components = 2 "Hydrogen" "Oxygen"\nuv:Ma/JEM_W/Fractions = 2 0.111894 0.888106\nd:Ma/JEM_W/Density = 1 g/cm3\nd:Ma/JEM_W/MeanExcitationEnergy = 75 eV\n'
 (out/'materials.txt').write_text(text)
 geometry=''
 for i,m in enumerate(materials):

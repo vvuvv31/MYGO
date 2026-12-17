@@ -75,14 +75,14 @@ struct MaterialSpec {
   std::vector<double> fractions;
 };
 // M0/M1/M8/M20 are the unchanged benchmark20260912/materials.txt inputs
-// referenced by the reused B3/B4 TOPAS runs. Water uses atomic stoichiometry.
+// referenced by the reused B3/B4 TOPAS runs. Water uses the NIST material.
 const std::array<MaterialSpec, material_count> specs{{
 #ifdef MAIGO_URBAN_AIR_ONLY
   {"G4_AIR", -3, 0.00120479, 85.7, {}, {} }
 #elif defined(MAIGO_URBAN_COPPER_ONLY)
   {"G4_Cu", -2, 8.96, 322., {29}, {1.}}
 #else
-  {"Water_75eV", -1, 1., 75., {}, {}},
+  {"G4_WATER", -1, 1., 78., {}, {}},
   {"M0", 0, .01131606475, 85.6829, {7,8,18}, {.755,.232,.013}},
   {"M1", 1, .4700411856, 69.693, {1,6,7,8,15,16,17,11,19},
       {.103,.105,.031,.749,.002,.003,.003,.002,.002}},
@@ -120,17 +120,19 @@ class Detector final : public G4VUserDetectorConstruction {
 #if defined(MAIGO_URBAN_COPPER_ONLY) || defined(MAIGO_URBAN_AIR_ONLY)
       auto* material=nist->FindOrBuildMaterial(s.name);
 #else
-      auto* material=new G4Material(s.name,s.density*g/cm3,
-          i==0?2:static_cast<int>(s.z.size()));
-      if(i==0) {
-        auto* h=new G4Element("WaterHydrogen75","Hw75",1.,1.00794*g/mole);
-        auto* o=new G4Element("WaterOxygen75","Ow75",8.,15.9994*g/mole);
-        material->AddElement(h,2); material->AddElement(o,1);
+      G4Material* material;
+      if (s.section == -1) {
+        material = nist->FindOrBuildMaterial(s.name);
+        if (material->GetDensity() != s.density*g/cm3 ||
+            material->GetIonisation()->GetMeanExcitationEnergy() != s.excitation*eV) {
+          throw std::runtime_error("G4_WATER density or excitation energy mismatch");
+        }
       } else {
+        material = new G4Material(s.name,s.density*g/cm3,static_cast<int>(s.z.size()));
         for(std::size_t j=0;j<s.z.size();++j)
           material->AddElement(nist->FindOrBuildElement(s.z[j]),s.fractions[j]);
+        material->GetIonisation()->SetMeanExcitationEnergy(s.excitation*eV);
       }
-      material->GetIonisation()->SetMeanExcitationEnergy(s.excitation*eV);
 
 #endif
       auto* lv=new G4LogicalVolume(new G4Box(s.name,40*mm,40*mm,40*mm),material,s.name);

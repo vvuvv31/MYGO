@@ -53,6 +53,11 @@ def compile_package(source, output):
             peak = float(peak_rows[np.argmax(peak_rows[:, 4]), 2]) / (a * float(meta['mass_ratio']))
             keys = ['mass_MeV', 'mass_ratio', 'cut_MeV', 'I_MeV', 'e0_MeV', 'spin', 'step_fraction', 'final_range_mm', 'linear_loss_limit', 'is_ion', 'form_factor_per_MeV', 'magnetic_moment_square_minus_one', 'lowest_kinetic_MeV']
             values = [float(meta[k]) for k in keys] + [peak]
+            if material['section'] == -1 and (
+                material.get('material') != 'G4_WATER'
+                or not np.isclose(values[3], 78e-6, rtol=1e-6, atol=0)
+            ):
+                raise ValueError("Expected native G4_WATER with I = 78 eV")
             records.append(struct.pack('<14f12I', *values, node_offset, len(n), *offsets, *counts, z, a))
             nodes.append(n.astype('<f4'))
             vectors.append(raw)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit elastic/recoil binary layout, physical values, Water_75eV consistency and isotope coverage."""
+"""Audit elastic/recoil binary layout, physical values, total-table agreement and isotope coverage."""
 import argparse
 import struct
 from pathlib import Path
@@ -66,7 +66,7 @@ def main():
 
     print(
         f"PASS: 18 elastic projectiles, 26 materials, 13 targets, {len(e)} energy nodes, {nq} samples/node; "
-        f"{len(kp)} recoil isotopes; electronic<=total & Water_75eV consistency verified (max_pc_rel={max_pc:.2e})"
+        f"{len(kp)} recoil isotopes; electronic<=total & total-table agreement verified (max_pc_rel={max_pc:.2e})"
     )
 
 

@@ -1,4 +1,4 @@
-# carbon_water_broadbeam: Water_75eV; continuous26 ion EM, local ionization, FP32 dose.
+# carbon_water_broadbeam: G4_WATER (I = 78 eV); continuous26 ion EM, local ionization, FP32 dose.
 transport_pipeline: carbon_broadbeam
 run_mode: research
 unified_water_material_file: data/materials/water.json

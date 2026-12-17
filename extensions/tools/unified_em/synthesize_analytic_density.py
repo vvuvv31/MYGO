@@ -91,8 +91,8 @@ def material_inputs(bases,section_metadata,output):
     elements=['H','C','N','O','Mg','P','S','Cl','Ar','Ca','Na','K','Ti'];rows=[]
     for mid,m in enumerate(mats):
         s=int(m['s']);rho=float(m['d'])
-        weights=[('H',.111894),('O',.888106)] if s==-1 else [(e,w) for e,w in zip(elements,sections[s]['element_weights']) if w>0]
-        excitation=75 if s==-1 else sections[s]['mean_excitation_energy_eV']
+        weights=[] if s==-1 else [(e,w) for e,w in zip(elements,sections[s]['element_weights']) if w>0]
+        excitation=78 if s==-1 else sections[s]['mean_excitation_energy_eV']
         rows.append(f'{mid} {s} {rho:.17g} {excitation:.17g} {len(weights)} '+' '.join(f'{e} {w:.17g}' for e,w in weights))
     if output.exists():raise FileExistsError(output)
     output.write_text('\n'.join(rows)+'\n')

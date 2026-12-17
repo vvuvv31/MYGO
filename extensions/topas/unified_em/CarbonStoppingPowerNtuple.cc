@@ -71,7 +71,7 @@ G4bool CarbonStoppingPowerNtuple::ProcessHits(G4Step* step, G4TouchableHistory*)
     for(std::size_t ci=0;ci<cuts->GetTableSize();++ci) {
         const auto* couple=cuts->GetMaterialCutsCouple(ci);
         const auto* material=couple->GetMaterial();
-        const std::string name=material->GetName()=="Water_75eV" ? "JEM_W" : std::string(material->GetName());
+        const std::string name=material->GetName()=="G4_WATER" ? "JEM_W" : std::string(material->GetName());
         if(name.rfind("JEM_",0)!=0)continue;
         std::filesystem::create_directory(name);
         step->GetPreStepPoint()->SetMaterialCutsCouple(couple);

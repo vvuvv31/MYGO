@@ -34,7 +34,7 @@ bash extensions/extract_all.sh \
 |---|---|
 | `topas/common/` | TOPAS scorers and physics modules for nuclear inelastic capture (`CINPKG04`), Schneider cross-section dumps, material/stopping queries, and `CarbonIonElasticPhysics` |
 | `topas/unified_em/` | Native all-ion EM stopping/fluctuation exporter (swapped in for the `unified-em` TOPAS profile) |
-| `topas/all_ion_elastic/` | Unified all-ion nuclear elastic and recoil stopping exporter (`Water_75eV`) |
+| `topas/all_ion_elastic/` | Unified all-ion nuclear elastic and recoil stopping exporter (`G4_WATER`) |
 | `topas/let/` | Matched TOPAS reference $\text{LET}_d$ scorer (`ElectronicLETMoment`) and step-limit module (`IonLETStepPhysics`) |
 | `beamline_em/` | Standalone Geant4 extractor for unrestricted Cu/air electronic response (`BLEM0001`); see [`beamline_em/README.md`](beamline_em/README.md) |
 | `copper_ion_transport/` | Standalone Geant4 extractor/validator for copper charged-fragment Urban MCS and nuclear elastic scattering; see [`copper_ion_transport/README.md`](copper_ion_transport/README.md) |
@@ -98,9 +98,9 @@ done
 |---|---|
 | `nuclear-copper` | Nuclear inelastic capture, Schneider rates, material CSV queries, and copper cascades |
 | `unified-em` | Native all-ion EM extraction (replaces common `CarbonStoppingPowerNtuple`) |
-| `elastic-carbon` | Unified all-ion nuclear elastic extraction (`Water_75eV`) |
-| `recoil-carbon` | Unified nuclear recoil stopping extraction (`Water_75eV`) |
-| `elastic-proton` | Proton nuclear elastic / recoil replacement (`Water_75eV`) |
+| `elastic-carbon` | Unified all-ion nuclear elastic extraction (`G4_WATER`) |
+| `recoil-carbon` | Unified nuclear recoil stopping extraction (`G4_WATER`) |
+| `elastic-proton` | Proton nuclear elastic / recoil replacement (`G4_WATER`) |
 
 Pass `--topas-use-qt OFF` if your TOPAS environment does not include Qt, or `--stage-only` to inspect staged sources without compiling. The native build produces six binaries: `material_metadata`, `extract_ct_urban`, `extract_copper_urban`, `extract_air_urban`, `extract_air_ionization`, and `validate_urban`.
 
@@ -122,7 +122,7 @@ python3 extensions/prepare_staging.py --out "$MYGO_STAGE"
 
 ### 4.1 Continuous-Density Ion EM (`data/medium/em_continuous.bin`)
 
-Extracts native Geant4 electronic stopping and straggling across the 26 base compositions (Water + 25 Schneider CT sections) and compiles the continuous-density `EMCNT001` package (no separate delta-moment sidecar):
+Extracts native Geant4 electronic stopping and straggling across the 26 base compositions (G4_WATER at 78 eV + 25 Schneider CT sections) and compiles the continuous-density `EMCNT001` package (no separate delta-moment sidecar):
 
 ```bash
 python3 extensions/tools/unified_em/prepare.py --output "$MYGO_KIT_WORK/ion-em-raw"
@@ -200,7 +200,7 @@ Install the compiled `CINPKG04`, `SCHNRATE`, and `SCHN2RAT` binaries from `$MYGO
 
 ### 4.4 All-Ion Nuclear Elastic & Recoil Stopping
 
-All elastic and recoil extractions use `Water_75eV` (matching `em_continuous.bin`):
+All elastic and recoil extractions use `G4_WATER` (matching `em_continuous.bin`):
 
 ```bash
 python3 extensions/tools/general_ion_elastic/prepare_campaign.py \

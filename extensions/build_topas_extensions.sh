@@ -6,9 +6,9 @@ Usage: build_topas_extensions.sh --topas-source DIR --build-dir DIR --profile NA
 Profiles:
   nuclear-copper  Nuclear capture, deterministic rates and material tables
   unified-em      Native ion EM vectors and distributions (separate implementation)
-  elastic-carbon  Combined all-ion elastic exporter (Water_75eV)
-  recoil-carbon   Combined recoil stopping exporter (Water_75eV)
-  elastic-proton  Combined all-ion elastic & recoil exporter (Water_75eV)
+  elastic-carbon  Combined all-ion elastic exporter (G4_WATER)
+  recoil-carbon   Combined recoil stopping exporter (G4_WATER)
+  elastic-proton  Combined all-ion elastic & recoil exporter (G4_WATER)
 Options:
   --geant4-dir DIR    Directory containing Geant4Config.cmake
   --cmake-prefix DIR CMAKE_PREFIX_PATH for TOPAS dependencies

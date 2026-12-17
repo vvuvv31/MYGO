@@ -67,7 +67,7 @@ def main():
     values = np.loadtxt(raw_water)
     if values.shape != (4001, 5) or not np.isfinite(values).all() or (not np.all(values[:, 2] > 0)):
         raise ValueError('Water stopping raw')
-    np.savetxt(out / 'stopping_water_proton.csv', values[:, [0, 2]], delimiter=',', fmt='%.12g', header='Water_75eV; proton unrestricted electronic stopping\nenergy_MeVu,stopping_power_MeV_per_mm')
+    np.savetxt(out / 'stopping_water_proton.csv', values[:, [0, 2]], delimiter=',', fmt='%.12g', header='G4_WATER; proton unrestricted electronic stopping\nenergy_MeVu,stopping_power_MeV_per_mm')
     print(out)
 if __name__ == '__main__':
     main()

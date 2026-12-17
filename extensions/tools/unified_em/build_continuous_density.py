@@ -18,9 +18,15 @@ def build(bases,section_file,helper,output):
  mats=b['materials'];rho_bounds={s:tuple(map(float,b['composition_density_bounds'][s+1])) if 'composition_density_bounds' in b else (float(mats['d'][mats['s']==s].min()),float(mats['d'][mats['s']==s].max())) for s in range(-1,25)}
  inp=[];queries=[];trainx=np.cos(np.pi*(np.arange(SAMPLES)+.5)/SAMPLES)
  for s in range(-1,25):
-  bid,rho=b[f'meta_{s}'];lo,hi=rho_bounds[s];lr0,lr1=np.log(lo),np.log(hi)
-  weights=[('H',.111894),('O',.888106)] if s==-1 else [(e,w) for e,w in zip(elements,sections[s]['element_weights']) if w>0]
-  excitation=75 if s==-1 else sections[s]['mean_excitation_energy_eV']
+  _,rho=b[f'meta_{s}'];lo,hi=rho_bounds[s];lr0,lr1=np.log(lo),np.log(hi)
+  if s == -1:
+   if (lo,hi,rho) != (1.,1.,1.):
+    raise ValueError("G4_WATER requires unit density")
+   for ion in range(18):
+    if not np.isclose(b[f'r_{s}_{ion}']['f'][3], 78e-6, rtol=1e-6, atol=0):
+     raise ValueError("G4_WATER bases must have I = 78 eV")
+  weights=[] if s==-1 else [(e,w) for e,w in zip(elements,sections[s]['element_weights']) if w>0]
+  excitation=78 if s==-1 else sections[s]['mean_excitation_energy_eV']
   # Uniform scalar parameter grid plus independent quadrature nodes and base.
   densities=np.r_[np.exp(np.linspace(lr0,lr1,SCALARS)),np.exp(.5*(lr0+lr1)+.5*(lr1-lr0)*trainx),rho]
   queries.append(densities)
@@ -77,11 +83,11 @@ def build(bases,section_file,helper,output):
   f.write(metadata[:,:SCALARS,3:11].astype('<f4').tobytes());f.write(np.concatenate(coeffs).tobytes())
  report=dict(schema='EMCNT001',version=1,composition_states=26,ion_species=18,density_response_states=0,range_density_degree=DEG-1,material_scalar_samples=SCALARS,em_bytes=em.stat().st_size,no_target_density_responses=True,elapsed_seconds=time.monotonic()-start)
  em_meta=dict(schema='EMCNT001',version=1,package_bytes=em.stat().st_size,
-  materials=[dict(name='Water_75eV' if sec==-1 else f'Schneider_{sec}',section=sec,density_g_cm3=rho) for sec,rho in materials],
+  materials=[dict(name='G4_WATER' if sec==-1 else f'Schneider_{sec}',section=sec,density_g_cm3=rho) for sec,rho in materials],
   species_za=b['species'].tolist(),records=468,nodes=len(nodes),segments=len(vectors),
   composition_bases=26,density_response_states=0,density_residual_tables=0,
   encoding='26 composition bases + continuous cut/density correction and integral polynomials',
-  reference_water='Water_75eV; mean excitation energy75eV',generator=__file__,
+  reference_water='G4_WATER; mean excitation energy 78 eV',generator=__file__,
   validation_status='candidate; validate components and transport/dose before installation')
  em.with_suffix('.metadata.json').write_text(json.dumps(em_meta,indent=2)+'\n')
  (output/'continuous_density.json').write_text(json.dumps(report,indent=2)+'\n')

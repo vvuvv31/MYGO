@@ -58,7 +58,7 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     tasks = []
-    for medium, material in [('water', 'Water_75eV'), ('air', 'G4_AIR'), ('copper', 'G4_Cu')]:
+    for medium, material in [('water', 'G4_WATER'), ('air', 'G4_AIR'), ('copper', 'G4_Cu')]:
         for species, particle, energy in [('proton', 'proton', 200), ('carbon', 'GenericIon(6,12,6)', 2400)]:
             quantities = [('primary', 'PrimaryMaterialDump' if medium == 'copper' else 'CarbonStoppingPowerNtuple')]
             if medium in ('water', 'copper'):

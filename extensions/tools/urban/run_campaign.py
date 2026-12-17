@@ -13,7 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--medium', choices=['ct', 'copper', 'air'], required=True)
+    parser.add_argument('--medium', choices=['ct', 'water', 'copper', 'air'], required=True)
     parser.add_argument('--species', type=Path, default=KIT/'reference/urban_species.json')
     parser.add_argument('--workers', type=int, default=2)
     parser.add_argument('--dense-nodes', type=int, default=32769)
@@ -24,7 +24,12 @@ def main():
     ions = json.loads(args.species.read_text())
     if args.medium == 'air':
         ions = [[1, 1], [6, 12]]
-    materials = ['Water_75eV']+[f'M{i}' for i in range(25)] if args.medium == 'ct' else ['G4_Cu' if args.medium == 'copper' else 'G4_AIR']
+    materials = {
+        'ct': ['G4_WATER', *[f'M{i}' for i in range(25)]],
+        'water': ['G4_WATER'],
+        'copper': ['G4_Cu'],
+        'air': ['G4_AIR'],
+    }[args.medium]
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     binary = args.binary.resolve()

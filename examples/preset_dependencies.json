@@ -144,7 +144,6 @@
         "minibeam_air_urban_package_file": "data/beamline/mcs_urban_air.bin",
         "ct_schneider_primary_cinel03_file": "data/medium/nuclear_final_states_carbon.bin",
         "urban_mcs_package_file": "data/medium/mcs_urban.bin",
-        "urban_water_condensed_response_file": "data/medium/mcs_urban_water_carbon_condensed.bin",
         "minibeam_copper_fragment_elastic_file": "data/beamline/cu_elastic_fragments.csv",
         "minibeam_copper_fragment_urban_package_file": "data/beamline/mcs_urban_cu_fragments.bin",
         "minibeam_em_package_file": "data/beamline/em_unrestricted.bin"
@@ -162,7 +161,6 @@
         "data/materials/water.json",
         "data/medium/em_continuous.bin",
         "data/medium/mcs_urban.bin",
-        "data/medium/mcs_urban_water_carbon_condensed.bin",
         "data/medium/nuclear_elastic_all_ion.bin",
         "data/medium/nuclear_final_states_carbon.bin",
         "data/medium/nuclear_final_states_secondary.bin",
@@ -370,7 +368,7 @@
       "bytes": 528040
     },
     "data/medium/stopping_water_carbon.csv": {
-      "bytes": 58619
+      "bytes": 82567
     },
     "inputs/rt07575_head/carbon/beam_model.csv": {
       "bytes": 937
@@ -388,10 +386,10 @@
       "bytes": 306400343
     },
     "data/beamline/cu_final_states_carbon.bin": {
-      "bytes": 1164852564
+      "bytes": 1165073852
     },
     "data/beamline/cu_inelastic_rates_carbon.csv": {
-      "bytes": 146613
+      "bytes": 254114
     },
     "data/beamline/cu_inelastic_rates_ions.csv": {
       "bytes": 367159
@@ -414,9 +412,6 @@
     "data/materials/water.json": {
       "bytes": 436
     },
-    "data/medium/mcs_urban_water_carbon_condensed.bin": {
-      "bytes": 89725968
-    },
     "inputs/water_minibeam/carbon/spots.csv": {
       "bytes": 57
     },
@@ -433,7 +428,7 @@
       "bytes": 528040
     },
     "data/medium/stopping_water_proton.csv": {
-      "bytes": 61905
+      "bytes": 85940
     },
     "inputs/rt07575_head/proton/beam_model.csv": {
       "bytes": 1620
@@ -448,11 +443,11 @@
       "bytes": 21282756
     },
     "data/beamline/cu_final_states_proton.bin": {
-      "bytes": 878775520
+      "bytes": 881226212
     },
     "data/beamline/cu_inelastic_rates_proton.csv": {
-      "bytes": 95386
+      "bytes": 82559
     }
   },
-  "total_unique_bytes": 4902126891
+  "total_unique_bytes": 4815215560
 }

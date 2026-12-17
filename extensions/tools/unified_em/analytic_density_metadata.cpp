@@ -24,11 +24,24 @@ int main(int argc, char** argv) {
     out<<std::setprecision(17);
     int ordinal, section, count;double rho, excitation;
     while(in>>ordinal>>section>>rho>>excitation>>count) {
-        auto* material=new G4Material("ANALYTIC_S"+std::to_string(section)+"D"+std::to_string(ordinal),
+        G4Material* material;
+        if (section == -1) {
+            material = nist->FindOrBuildMaterial("G4_WATER");
+            if (count != 0 || !material || material->GetDensity() != rho*g/cm3 ||
+                material->GetIonisation()->GetMeanExcitationEnergy() != excitation*eV) {
+                throw std::runtime_error("G4_WATER density or excitation energy mismatch");
+            }
+        } else {
+            material = new G4Material("ANALYTIC_S"+std::to_string(section)+"D"+std::to_string(ordinal),
                                       rho*g/cm3,count);
-        for(int i=0;i<count;++i){std::string element;double weight;in>>element>>weight;
-            material->AddElement(nist->FindOrBuildElement(element),weight);}
-        material->GetIonisation()->SetMeanExcitationEnergy(excitation*eV);
+            for (int i = 0; i < count; ++i) {
+                std::string element;
+                double weight;
+                if (!(in >> element >> weight)) throw std::runtime_error("Missing element fraction");
+                material->AddElement(nist->FindOrBuildElement(element),weight);
+            }
+            material->GetIonisation()->SetMeanExcitationEnergy(excitation*eV);
+        }
         auto* ion=material->GetIonisation();
         out<<ordinal<<' '<<section<<' '<<rho<<' '
            <<converter.Convert(.05*mm,material)/MeV<<' '

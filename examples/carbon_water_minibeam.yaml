@@ -1,4 +1,4 @@
-# carbon_water_minibeam: Water_75eV; continuous26 ion EM, local ionization, FP32 dose.
+# carbon_water_minibeam: G4_WATER (I = 78 eV); continuous26 ion EM, local ionization, FP32 dose.
 transport_pipeline: carbon_minibeam
 run_mode: research
 number_of_histories: 2500000
@@ -97,7 +97,7 @@ minibeam_air_slit_max_step_mm: 0.05
 ct_schneider_primary_cinel03_file: data/medium/nuclear_final_states_carbon.bin
 multiple_scattering_model: urban_v2
 urban_mcs_package_file: data/medium/mcs_urban.bin
-urban_water_condensed_response_file: data/medium/mcs_urban_water_carbon_condensed.bin
+# A condensed response is optional and requires a G4_WATER calibration.
 urban_water_half_width_mm: 2000
 minibeam_copper_fragment_elastic_file: data/beamline/cu_elastic_fragments.csv
 minibeam_copper_fragment_urban_package_file: data/beamline/mcs_urban_cu_fragments.bin
