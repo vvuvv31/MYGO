@@ -226,4 +226,4 @@ Physics assets unpacked into `data/` are organized into three directories: `mate
 
 ## License
 
-MYGO's own code in current and future releases is distributed under [GPLNC 1.0](LICENSE) (`LicenseRef-GPLNC-1.0`), a custom copyleft license that uses GPLv3 as its baseline and excludes Anthropic, its affiliates, and parties or systems acting on their behalf under the No Claude terms. Commercial use is permitted for eligible recipients under the license.
+MYGO's own code is licensed under the [MIT + NO CLAUDE License](LICENSE) (`LicenseRef-MITNC-1.0`).
