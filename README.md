@@ -223,3 +223,7 @@ Physics assets unpacked into `data/` are organized into three directories: `mate
 - **Sparse Dij & Rotating Minibeam Workflow**: [tools/README.md](tools/README.md)
 - **TOPAS/Geant4 Data Extraction**: [extensions/README.md](extensions/README.md)
 - **Preset Asset Manifest**: [examples/preset_dependencies.json](examples/preset_dependencies.json)
+
+## License
+
+MYGO source code is licensed under the GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`), except where a file or directory specifies separate terms. See [LICENSE](LICENSE) for the full license and the [extension source notice](extensions/topas/LICENSE_NOTICE.md) for the OpenTOPAS extension terms.
