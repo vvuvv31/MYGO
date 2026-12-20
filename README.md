@@ -226,4 +226,6 @@ Physics assets unpacked into `data/` are organized into three directories: `mate
 
 ## License
 
-MYGO source code is licensed under the GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`), except where a file or directory specifies separate terms. See [LICENSE](LICENSE) for the full license and the [extension source notice](extensions/topas/LICENSE_NOTICE.md) for the OpenTOPAS extension terms.
+MYGO's own code in current and future releases is distributed under [GPLNC 1.0](LICENSE) (`LicenseRef-GPLNC-1.0`), a custom copyleft license that uses GPLv3 as its baseline and excludes Anthropic, its affiliates, and parties or systems acting on their behalf under the No Claude terms. Commercial use is permitted for eligible recipients under the license.
+
+Rights already granted under [GPL-3.0-or-later](https://github.com/vvuvv31/MYGO/blob/6db2bf004e09a666f6032a302634d30846927b3d/LICENSE) remain available for the code previously distributed under those terms. Third-party materials retain their own licenses, including the terms described in the [OpenTOPAS extension notice](extensions/topas/LICENSE_NOTICE.md).
