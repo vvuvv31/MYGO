@@ -449,6 +449,22 @@ void write_dense_voxel_dose_mhd(const std::filesystem::path& mhd_path,
 
     write_dense_voxel_field_mhd(mhd_path, config, raw, "DoseUnits = Gy\n");
 }
+void write_smk_mhd(const std::filesystem::path& directory, const TransportConfig& config,
+                   const TransportResult& result) {
+    const auto n = config.number_of_voxels();
+    const auto masses = voxel_masses_kg(config);
+    std::vector<float> raw(n);
+    // Convert MeV Gy to Gy^2 using the physical dose normalization exactly once.
+    const auto write = [&](const char* name, const std::vector<float>& moment) {
+        for (std::size_t i = 0; i < n; ++i)
+            raw[i] = static_cast<float>(scored_dose_Gy(config, moment[i], masses[i]));
+        write_dense_voxel_field_mhd(directory / name, config, raw, "FieldUnits = Gy^2\n");
+    };
+    write("Ad", result.smk_ad);
+    write("AdStar", result.smk_ad_star);
+    write("An", result.smk_an);
+}
+
 void write_dense_voxel_let_mhd(const std::filesystem::path& prefix,
                               const TransportConfig& config,
                               const TransportResult& result) {

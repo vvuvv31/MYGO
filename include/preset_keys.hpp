@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <array>
 namespace carbon {
-inline constexpr std::array<std::string_view,141> preset_keys{
+inline constexpr std::array<std::string_view,142> preset_keys{
+    "smk_table_file",
     "minibeam_slit_offset_mm",
     "minibeam_frame_file",
     "LET",

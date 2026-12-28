@@ -1371,6 +1371,9 @@ TransportConfig load_config(const std::filesystem::path& path) {
     }
     if (parse_bool(values,"LET",false))
         throw std::invalid_argument("The eight presets use dose scoring with LET off");
+    if (config.enable_voxel_scoring && values.contains("smk_table_file"))
+        config.smk = SmkTable::load(resolve_input_path_from_config(
+            parse_path(values, "smk_table_file", {}), path));
     if (const auto it = values.find("letd_estimator"); it != values.end()) {
         if (it->second == "electronic_stopping_power")
             config.letd_estimator = LetdEstimator::ElectronicStoppingPower;

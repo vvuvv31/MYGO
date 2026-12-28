@@ -20,6 +20,9 @@
     auto dose_device_host = copy_vec(dose_device, number_of_bins);
     auto voxel_dose_device_host = enable_voxel_scoring ? copy_vec(voxel_dose_device, number_of_voxels) : std::vector<DoseAtomicT>{};
     auto in_fov_device_host = enable_voxel_scoring ? copy_vec(in_fov_dose_device, number_of_bins) : std::vector<DepthAtomicT>{};
+    auto smk_ad_host = copy_vec(smk.ad, number_of_voxels);
+    auto smk_ad_star_host = copy_vec(smk.ad_star, number_of_voxels);
+    auto smk_an_host = copy_vec(smk.an, number_of_voxels);
     auto let_numerator_host = copy_vec(let_numerator_device, number_of_voxels);
     auto let_denominator_host = copy_vec(let_denominator_device, number_of_voxels);
 
@@ -272,6 +275,9 @@
 
     result.deposited_energy_MeV = std::move(dose_host);
     result.voxel_deposited_energy_MeV = std::move(voxel_dose_device_host);
+    result.smk_ad.assign(smk_ad_host.begin(), smk_ad_host.end());
+    result.smk_ad_star.assign(smk_ad_star_host.begin(), smk_ad_star_host.end());
+    result.smk_an.assign(smk_an_host.begin(), smk_an_host.end());
     result.voxel_let_numerator_MeV2_per_mm = std::move(let_numerator_host);
     result.voxel_let_denominator_MeV = std::move(let_denominator_host);
 

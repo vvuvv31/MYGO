@@ -156,6 +156,7 @@
                                     bin_y >= 0 && bin_y < static_cast<int>(voxel_bins_y) &&
                                     bin_z >= 0 && bin_z < static_cast<int>(number_of_bins)) {
                                     const auto cur_voxel = (bin_z * static_cast<int>(voxel_bins_y) + bin_y) * static_cast<int>(voxel_bins_x) + bin_x;
+                                    smk.score(cur_voxel, transport_z, frag.energy_MeV / transport_a, frag.energy_MeV);
                                     atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[cur_voxel], static_cast<DoseAtomicT>(frag.energy_MeV));
 
                                     if (in_fov_dose_device != nullptr) {
@@ -750,6 +751,7 @@
                                 }
                                 if (sx>=0 && sy>=0 && sz>=0 && sx<nx && sy<ny && sz<nz) {
                                     continuous_step_voxel=(sz*ny+sy)*nx+sx;
+                                    smk.score(continuous_step_voxel, transport_z, sec_e_u, dE);
                                     atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[continuous_step_voxel], static_cast<DoseAtomicT>(dE));
                                     if (score_secondary_let &&
                                         letd_estimator == LetdEstimator::EnergyDeposition)
@@ -845,6 +847,8 @@
                                     // spikes when a step ends on a z boundary.
                                     cur_voxel = (bin_z * static_cast<int>(voxel_bins_y) + score_bin_y) * static_cast<int>(voxel_bins_x) + score_bin_x;
                                 }
+                                if (!source_voxel_continuous_loss && cur_voxel >= 0)
+                                    smk.score(cur_voxel, transport_z, sec_e_u, dE);
                                 // Score once at the continuous-dose voxel before
                                 // any nuclear replay adds vertex-local energy.
                                 if (!source_voxel_continuous_loss && cur_voxel >= 0 &&
@@ -922,6 +926,7 @@
                                         const float local_deposit = sycl::fmax(0.0F, event.process_local_deposit_MeV);
                                         pending_sec_depth_MeV += local_deposit;
                                         if ((kProductionSecondaryPath ? true : enable_voxel_scoring) && cur_voxel >= 0) {
+                                            smk.score(cur_voxel, transport_z, sec_e_u, local_deposit);
                                             pending_sec_voxel_MeV += local_deposit;
                                         }
                                         // The break below skips the common-path
@@ -1072,6 +1077,7 @@
                                             } else {
                                                 pending_sec_depth_MeV += product.kinetic_energy_MeV;
                                                 if ((kProductionSecondaryPath ? true : enable_voxel_scoring) && cur_voxel >= 0) {
+                                                    smk.score(cur_voxel, product.z, product.kinetic_energy_MeV / product.a, product.kinetic_energy_MeV);
                                                     pending_sec_voxel_MeV += product.kinetic_energy_MeV;
                                                 }
 
@@ -1337,6 +1343,7 @@
                                     const int vz=static_cast<int>(sycl::floor(sec_z*inverse_depth_bin_width_mm));
                                     const bool inside=(kProductionSecondaryPath ? true : enable_voxel_scoring)&&vx>=0&&vy>=0&&vz>=0&&vx<static_cast<int>(voxel_bins_x)&&vy<static_cast<int>(voxel_bins_y)&&vz<static_cast<int>(number_of_bins);
                                     if(inside){const int v=(vz*voxel_bins_y+vy)*voxel_bins_x+vx;
+                                        smk.score(v, transport_z, sec_e_u, recoil);
                                         atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[v], static_cast<DoseAtomicT>(recoil));
 
                                     }
@@ -1491,6 +1498,7 @@
                                             pending_sec_voxel = cur_voxel;
                                         }
                                         if (cur_voxel >= 0) {
+                                            smk.score(cur_voxel, transport_z, sec_e * frag_inv_a, sec_e);
                                             pending_sec_voxel_MeV += sec_e;
 
                                             sec_terminal_scored = true;

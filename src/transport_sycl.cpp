@@ -122,6 +122,25 @@ inline T atomic_add_relaxed(T& slot, const T value) noexcept {
         .fetch_add(value);
 }
 
+// Near the Bragg peak thousands of tiny step losses can contribute to one
+// voxel. Accumulate in FP64 on CUDA before converting to the MHD precision.
+#ifdef CARBON_INTEL_GPU_AOT
+using SmkAtomic = float; // Arc targets need not support 64-bit floating atomics.
+#else
+using SmkAtomic = double;
+#endif
+struct SmkScorer {
+    SmkView table;
+    SmkAtomic *ad{}, *ad_star{}, *an{};
+    void score(std::size_t voxel, int z, float energy_per_u, float loss) const {
+        if (!ad) return;
+        const auto p = table.lookup(z, energy_per_u);
+        atomic_add_relaxed(ad[voxel], static_cast<SmkAtomic>(loss) * p.zd);
+        atomic_add_relaxed(ad_star[voxel], static_cast<SmkAtomic>(loss) * p.zd_star);
+        atomic_add_relaxed(an[voxel], static_cast<SmkAtomic>(loss) * p.zn);
+    }
+};
+
 inline void atomic_add_keV(std::uint64_t& slot, const float energy_MeV) noexcept {
     atomic_add_relaxed<std::uint64_t>(
         slot,

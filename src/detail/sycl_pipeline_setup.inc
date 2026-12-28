@@ -965,6 +965,15 @@
         ? alloc_scratch_zeroed.template operator()<DoseAtomicT>("voxel_dose", number_of_voxels) : nullptr;
     auto* in_fov_dose_device = enable_voxel_scoring
         ? alloc_scratch_zeroed.template operator()<DepthAtomicT>("infov_dose", number_of_bins) : nullptr;
+    SmkScorer smk{};
+    if (!config.smk.points.empty()) {
+        const auto& table = config.smk;
+        smk.table = {mem_tracker.upload(table.offsets, false), mem_tracker.upload(table.points, false),
+                     static_cast<int>(table.offsets.size()) - 1};
+        smk.ad = alloc_scratch_zeroed.template operator()<SmkAtomic>("smk_ad", number_of_voxels);
+        smk.ad_star = alloc_scratch_zeroed.template operator()<SmkAtomic>("smk_ad_star", number_of_voxels);
+        smk.an = alloc_scratch_zeroed.template operator()<SmkAtomic>("smk_an", number_of_voxels);
+    }
     const auto letd_estimator = config.letd_estimator;
     const bool let_protons_only = config.primary_atomic_number == 1 &&
                                   config.primary_mass_number == 1;

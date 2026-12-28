@@ -6,6 +6,8 @@ struct DijColumnStats { std::uint64_t nnz{}, bytes{}; double peak{}, discarded_e
 DijColumnStats write_sparse_dij_column(const std::filesystem::path&,
     const TransportConfig&,const TransportResult&,double relative_cutoff,
     double max_discarded_fraction,std::uint64_t max_bytes);
+void write_smk_mhd(const std::filesystem::path& directory, const TransportConfig& config,
+                   const TransportResult& result);
 void write_dense_voxel_let_mhd(const std::filesystem::path& prefix,
                               const TransportConfig& config,
                               const TransportResult& result);

@@ -39,6 +39,7 @@ add_library(carbon_core
     src/device.cpp
     src/inelastic_package_v3.cpp
     src/io.cpp
+    src/smk.cpp
     src/material_nuclear_rates.cpp
     src/plan_run.cpp
     src/run_quality.cpp
