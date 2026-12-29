@@ -389,13 +389,14 @@
                             float sec_local_density_g_per_cm3 = water_density_g_per_cm3;
                             std::uint8_t sec_ct_material = 2U;
                             bool sec_in_ct = false;
+                            std::size_t sec_ct_voxel = 0;
                             if ((kProductionSecondaryPath ? true : enable_ct_grid)) {
                                 sec_in_ct = ct_sample(
                                     sec_x, sec_y, sec_z, ct_origin_x, ct_origin_y,
                                     ct_origin_z, ct_spacing_x, ct_spacing_y, ct_spacing_z,
                                     ct_nx, ct_ny, ct_nz, ct_density_device,
                                     ct_material_device, sec_local_density_g_per_cm3,
-                                    sec_ct_material, sec_dx, sec_dy, sec_dz);
+                                    sec_ct_material, sec_dx, sec_dy, sec_dz, &sec_ct_voxel);
                             }
                             // The unified package has no exterior material. Leaving the
                             // CT volume is a charged-particle escape, not a lookup error.
@@ -744,13 +745,14 @@
                                     sx = urban_voxel_axis(sec_x,source_dir.x,xmin,xmin+nx*vx,vx,nx).index;
                                     sy = urban_voxel_axis(sec_y,source_dir.y,ymin,ymin+ny*vy,vy,ny).index;
                                     sz = urban_voxel_axis(sec_z,source_dir.z,0,phantom_length_mm,depth_bin_width_mm,nz).index;
-                                } else {
-                                    sx = static_cast<int>(sycl::floor((sec_x-xmin)/vx));
-                                    sy = static_cast<int>(sycl::floor((sec_y-ymin)/vy));
-                                    sz = bin_z;
+                                    if (sx>=0 && sy>=0 && sz>=0 && sx<nx && sy<ny && sz<nz)
+                                        continuous_step_voxel=(sz*ny+sy)*nx+sx;
+                                } else if (sec_in_ct) {
+                                    // At a negative-going face, floor picks the wrong side.
+                                    // Score in the same directed voxel used to sample the material.
+                                    continuous_step_voxel = static_cast<int>(sec_ct_voxel);
                                 }
-                                if (sx>=0 && sy>=0 && sz>=0 && sx<nx && sy<ny && sz<nz) {
-                                    continuous_step_voxel=(sz*ny+sy)*nx+sx;
+                                if (continuous_step_voxel >= 0) {
                                     smk.score(continuous_step_voxel, transport_z, sec_e_u, dE);
                                     atomic_add_relaxed<DoseAtomicT>(voxel_dose_device[continuous_step_voxel], static_cast<DoseAtomicT>(dE));
                                     if (score_secondary_let &&
