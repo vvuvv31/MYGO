@@ -7,10 +7,9 @@ namespace carbon {
 template<bool NativeMath=false,class Uniform>
 EnergyLossFluctuationDraw<float> sample_beamline_fluctuation(
     float kinetic,float mass,int z,int a,float mean,float path,
-    const BeamlineEmPoint& point,bool enabled,Uniform& uniform) {
+    const BeamlineEmPoint& point,bool enabled,Uniform& uniform,const BeamlineEmNode& response) {
     if(!point.valid() || !(kinetic>0 && mass>0 && z>0 && a>=z && mean>=0 && path>=0) ||
        !std::isfinite(kinetic+mass+mean+path))return {};
-    const auto response=point.response(kinetic);
     if(!std::isfinite(response.stopping+response.ion_variance+response.universal_variance))return {};
     if(mean>=kinetic)return {kinetic,true}; // range termination never fluctuates
     if(!enabled || mean==0 || path==0)return {mean,true};
@@ -22,5 +21,24 @@ EnergyLossFluctuationDraw<float> sample_beamline_fluctuation(
         tmax,point.material.excitation_MeV,point.material.e0_MeV};
     EnergyLossFluctuationSampler<float,Uniform,NativeMath,NativeMath> sampler(uniform);
     return sampler.sample(input,!(z==1&&a==1),float(z));
+}
+
+template<bool NativeMath=false,class Uniform>
+EnergyLossFluctuationDraw<float> sample_beamline_fluctuation(
+    float kinetic,float mass,int z,int a,float mean,float path,
+    const BeamlineEmPoint& point,bool enabled,Uniform& uniform) {
+    return sample_beamline_fluctuation<NativeMath>(kinetic,mass,z,a,mean,path,
+        point,enabled,uniform,point.response(kinetic));
+}
+
+// Use the same native interpolation for the mean and both variances.
+template<bool NativeMath=false,class Uniform>
+EnergyLossFluctuationDraw<float> sample_beamline_loss(
+    float kinetic,float mass,int z,int a,float range,float path,
+    const BeamlineEmPoint& point,bool enabled,Uniform& uniform) {
+    const auto response = point.response(kinetic);
+    const auto mean = point.mean_loss_with_range(kinetic,path,range,response.stopping);
+    return sample_beamline_fluctuation<NativeMath>(kinetic,mass,z,a,mean,path,
+        point,enabled,uniform,response);
 }
 }

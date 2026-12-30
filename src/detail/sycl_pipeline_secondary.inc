@@ -13,12 +13,26 @@
     std::uint32_t* secondary_group_counts = nullptr;
     std::uint32_t* secondary_group_cursors = nullptr;
     double secondary_group_seconds = 0.0;
+    // Carbon water broadbeams have a long tail of forward fragments.
+    // Group by direction within each species before sorting by energy.
+    const bool group_direction = !kMetalTransport && use_unified_water &&
+        std::is_same_v<Pipeline, pipelines::CarbonBroadbeam>;
+    const unsigned bucket_count = kSecondaryGroupBucketCount * (group_direction ? 4U : 1U);
+    const auto birth_bucket = [=](const SecondaryParticle& frag) {
+        const unsigned group = secondary_group_bucket(frag.z, frag.a, frag.energy_MeV);
+        if (!group_direction) return group;
+        const unsigned band = frag.dir_z < 0.f ? 0U : frag.dir_z < 0.9f ? 1U :
+                              frag.dir_z < 0.995f ? 2U : 3U;
+        const unsigned species = group / kSecondaryEnergyBucketCount;
+        return (species * 4 + band) * kSecondaryEnergyBucketCount +
+               group % kSecondaryEnergyBucketCount;
+    };
     if (group_secondaries && secondary_queue_device) {
         secondary_order = mem_tracker.allocate<std::uint32_t>(max_secondaries);
         secondary_group_counts =
-            mem_tracker.allocate<std::uint32_t>(kSecondaryGroupBucketCount);
+            mem_tracker.allocate<std::uint32_t>(bucket_count);
         secondary_group_cursors =
-            mem_tracker.allocate<std::uint32_t>(kSecondaryGroupBucketCount);
+            mem_tracker.allocate<std::uint32_t>(bucket_count);
         if (!secondary_order || !secondary_group_counts || !secondary_group_cursors)
             throw std::bad_alloc();
     }
@@ -40,14 +54,14 @@
                 if (group_secondaries) {
                     const auto grouping_start = std::chrono::steady_clock::now();
                     queue.fill(secondary_group_counts, 0u,
-                               kSecondaryGroupBucketCount);
+                               bucket_count);
                     queue.parallel_for(sycl::range<1>(generation_end - generation_begin),
                         [=](sycl::id<1> id) {
                             const auto frag = secondary_queue_device[generation_begin + id[0]];
-                            const unsigned bucket =
-                                secondary_group_bucket(frag.z, frag.a, frag.energy_MeV);
+                            const unsigned bucket = birth_bucket(frag);
                             atomic_add_relaxed<std::uint32_t>(secondary_group_counts[bucket], 1);
                         });
+#if defined(MYGO_ADAPTIVECPP_METAL)
                     queue.single_task([=]() {
                         unsigned total = 0;
                         for (unsigned k = 0; k < kSecondaryGroupBucketCount; ++k) {
@@ -55,12 +69,27 @@
                             total += secondary_group_counts[k];
                         }
                     });
+#else
+                    // A single work-group scans consecutive tiles of the histogram.
+                    constexpr unsigned width = 256;
+                    static_assert(kSecondaryGroupBucketCount % width == 0);
+                    queue.parallel_for(sycl::nd_range<1>{width, width}, [=](sycl::nd_item<1> it) {
+                        const auto group = it.get_group();
+                        unsigned base = 0;
+                        for (unsigned k = it.get_local_linear_id(); k < bucket_count; k += width) {
+                            const auto count = secondary_group_counts[k];
+                            const auto offset = base + sycl::exclusive_scan_over_group(
+                                group, count, sycl::plus<unsigned>());
+                            secondary_group_cursors[k] = offset;
+                            base = sycl::group_broadcast(group, offset + count, width - 1);
+                        }
+                    });
+#endif
                     queue.parallel_for(sycl::range<1>(generation_end - generation_begin),
                         [=](sycl::id<1> id) {
                             const unsigned index = generation_begin + id[0];
                             const auto frag = secondary_queue_device[index];
-                            const unsigned bucket =
-                                secondary_group_bucket(frag.z, frag.a, frag.energy_MeV);
+                            const unsigned bucket = birth_bucket(frag);
                             sycl::atomic_ref<std::uint32_t, sycl::memory_order::relaxed,
                                 sycl::memory_scope::device, sycl::access::address_space::global_space>
                                 cursor(secondary_group_cursors[bucket]);
@@ -73,7 +102,6 @@
                 const unsigned resume_capacity = generation_end - generation_begin;
                 const unsigned state_capacity = segment_secondaries ? resume_capacity : 0;
                 auto* resume_states = mem_tracker.allocate<SecondaryResumeState>(state_capacity);
-                auto* resume_ready = mem_tracker.allocate<unsigned>(state_capacity);
                 auto* active_order = mem_tracker.allocate<unsigned>(state_capacity);
                 auto* next_order = mem_tracker.allocate<unsigned>(state_capacity);
                 auto* keep = mem_tracker.allocate<unsigned>(state_capacity);
@@ -81,12 +109,11 @@
                 auto* block_counts = mem_tracker.allocate<unsigned>((state_capacity + 255) / 256);
                 auto* block_offsets = mem_tracker.allocate<unsigned>((state_capacity + 255) / 256);
                 auto* active_count = mem_tracker.allocate<unsigned>(
-                    segment_secondaries ? 1u : 0u);
+                    segment_secondaries ? 2u : 0u);
                 if (segment_secondaries) {
-                    if (!resume_states || !resume_ready || !active_order || !next_order ||
+                    if (!resume_states || !active_order || !next_order ||
                         !keep || !ranks || !block_counts || !block_offsets || !active_count)
                         throw std::runtime_error("Secondary continuation allocation failed; reduce histories per shard");
-                    queue.fill(resume_ready, 0u, resume_capacity).wait_and_throw();
                     queue.parallel_for(sycl::range<1>(resume_capacity), [=](sycl::id<1> i) {
                         active_order[i[0]] = i[0];
                     }).wait_and_throw();
@@ -96,13 +123,22 @@
                 }
                 unsigned resume_active = resume_capacity, segment_rounds = 0;
                 unsigned tail_rounds = 0;
+                constexpr bool kCarbonMB = !kMetalTransport && std::is_same_v<Pipeline, pipelines::CarbonMinibeam>;
+                bool unified_only = false;
+                unsigned unified_rounds = 0;
                 double compact_seconds = 0, generation_kernel_seconds = 0, generation_tail_seconds = 0;
                 while (resume_active) {
+                // Compaction retains exactly the tracks that saved a checkpoint.
+                const bool resuming = segment_rounds != 0;
                 const bool finish_tail = !segment_secondaries || resume_active < secondary_tail_threshold;
-                const auto launch_secondary_round = [&](auto production_path_tag,
+                const auto launch_kernel = [&](auto production_path_tag,
+                                                        auto mean_only_tag,
                                                         auto sec_urban_tag,
                                                         auto water_broadbeam_tag,
-                                                        unsigned active_size) {
+                                                        unsigned active_size, auto unified_tag) {
+                constexpr bool kUnifiedOnly = decltype(unified_tag)::value;
+                const bool resumed = kUnifiedOnly || resuming;
+                constexpr bool kMeanOnly = decltype(mean_only_tag)::value;
                 constexpr bool kProductionSecondaryPath =
                     decltype(production_path_tag)::value;
                 constexpr bool kSecGlobalUrban = decltype(sec_urban_tag)::value;
@@ -121,13 +157,21 @@
                     kWaterBroadbeamSecondary ||
                     (std::is_same_v<Pipeline,pipelines::CarbonMinibeam>);
                 constexpr unsigned kSliceSegmentSteps = Pipeline::secondary_segment_steps;
+                // A mean-only kernel outside the specialized CT route is dispatched
+                // exclusively for homogeneous water with voxel scoring enabled.
+                constexpr bool kWaterMeanOnly = kMeanOnly && !kProductionSecondaryPath;
+                const bool ct_grid_requested = enable_ct_grid;
+                const bool water_requested = use_unified_water;
+                const bool voxel_requested = enable_voxel_scoring;
                 const auto secondary_kernel =
                     [=]
                     (sycl::id<1> item_id) {
+                        const bool enable_ct_grid = !kWaterMeanOnly && ct_grid_requested;
+                        const bool use_unified_water = kWaterMeanOnly || water_requested;
+                        const bool enable_voxel_scoring = kWaterMeanOnly || voxel_requested;
                         const unsigned active_pos = item_id[0];
                         const unsigned state_idx = segment_secondaries ? active_order[active_pos] : active_pos;
-                        const bool resumed = segment_secondaries && resume_ready[state_idx] != 0;
-                        if (segment_secondaries) keep[active_pos] = 0;
+                        if (!finish_tail) keep[active_pos] = 0;
                         const auto sec_idx = group_secondaries ? secondary_order[state_idx]
                             : generation_begin + state_idx;
                         const auto frag = secondary_queue_device[sec_idx];
@@ -207,9 +251,9 @@
                             return carbon::get_charged_species_idx(transport_z, transport_a);
                         }();
                         const auto ledger_species_idx = charged_sp_idx;
-                        const int recoil_sp_idx=((kProductionSecondaryPath && !BroadBeam) ? false : use_all_elastic)?recoil_stopping.projectile(transport_z,transport_a):-1;
+                        const int recoil_sp_idx=!kUnifiedOnly && use_all_elastic?recoil_stopping.projectile(transport_z,transport_a):-1;
                         const bool generic_recoil=
-                            charged_sp_idx<0 && recoil_sp_idx>=0;
+                            !kUnifiedOnly && charged_sp_idx<0 && recoil_sp_idx>=0;
                         if (charged_sp_idx < 0 && !generic_recoil) {
                             hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, frag.parent_history, static_cast<DeviceReal>(sycl::fmax(0.0F, frag.energy_MeV)));
                             return;
@@ -222,7 +266,6 @@
                         float sec_dep_pending_MeV = 0.0F;
                         std::uint64_t sec_diag_dep_pending_uMeV = 0;
                         DeviceReal sec_grid_in_pending_MeV = 0.0F, sec_grid_out_pending_MeV = 0.0F;
-                        DeviceReal he4_audit[4]{};
                         float sec_e = frag.energy_MeV;
                         float sec_x = frag.pos_x_mm;
                         float sec_y = frag.pos_y_mm;
@@ -273,10 +316,9 @@
                             if constexpr (sec_global_urban) return urban_device.projectile(transport_z, transport_a);
                             else return -1;
                         }();
-                        const int sec_elastic_proj = ((kProductionSecondaryPath && !BroadBeam) ? false : use_all_elastic)
+                        const int sec_elastic_proj = use_all_elastic
                             ? all_elastic.projectile(transport_z, transport_a) : -1;
                         std::uint64_t local_sec_rate_queries = 0;
-                        std::uint64_t local_sec_steps = 0;
                         std::uint64_t local_fe_route_steps = 0;
                         const int schneider_reg_idx =
                             enable_inelastic
@@ -333,8 +375,6 @@
                         }
                         if(resumed){
                             const auto saved=resume_states[state_idx];
-                            sec_terminal_recorded=saved.sec_terminal_recorded;
-                            unified_secondary_escaped_ct=saved.unified_secondary_escaped_ct;
                             continuous_species_tally=saved.continuous_species_tally;
                             sec_e=saved.sec_e;
                             sec_x=saved.sec_x;
@@ -348,8 +388,6 @@
                             pending_sec_bin=saved.pending_sec_bin;
                             pending_sec_voxel=saved.pending_sec_voxel;
                             unified_secondary_counter=saved.unified_secondary_counter;
-                            unified_secondary_state=saved.unified_secondary_state;
-                            unified_secondary_state.tables=&unified_device;
                             nuclear_tau_remaining=saved.nuclear_tau_remaining;
                             nuclear_tau_active=saved.nuclear_tau_active;
                             nuclear_tau_rng_step=saved.nuclear_tau_rng_step;
@@ -362,10 +400,6 @@
                             sec_global_urban_boundary=saved.urban.sec_global_urban_boundary;
                             }
                             local_sec_rate_queries=saved.local_sec_rate_queries;
-                            local_sec_steps=saved.local_sec_steps;
-
-                                for(int j=0;j<4;++j)he4_audit[j]=saved.he4_audit[j];
-
                         }
                         unsigned segment_steps=0;bool segment_paused=false;
                         while (sec_e > energy_cutoff_MeV && sec_z >= 0.0F && sec_z < phantom_length_mm &&
@@ -513,13 +547,13 @@
                                         voxel_bins_x,voxel_bins_y,number_of_bins,urban_water_half_width_mm);
                                 const auto view=urban_device;
                                 const int material=view.material(sec_in_ct?int(sec_ct_material):-1,sec_local_density_g_per_cm3);
-                                if(unified_secondary)unified_secondary_point=unified_secondary_state.point();
                                 urban_global_prepare(sec_urban_proposal, view,material,sec_global_urban_ion,sec_e,
                                     sycl::fmin(sec_step_mm,maximum_step_mm),
                                     {sec_x,sec_y,sec_z},{sec_dx,sec_dy,sec_dz},cell,
                                     sec_global_urban_boundary,sec_urban_persist,2026,frag.rng_stream,sec_steps,
                                     sec_local_density_g_per_cm3,
-                                    unified_secondary?&unified_secondary_point:nullptr,generic_recoil?&recoil_loss:nullptr);
+                                    unified_secondary?&unified_secondary_point:nullptr,generic_recoil?&recoil_loss:nullptr,
+                                    unified_secondary?&unified_secondary_pre:nullptr);
                                 if(!sec_urban_proposal.valid) {
                                     record_unified_em_failure(unified_failure_count,unified_failure_records,100,
                                         sec_in_ct?int(sec_ct_material):-1,transport_z,transport_a,sec_e,sec_local_density_g_per_cm3,sec_step_mm);
@@ -585,7 +619,7 @@
                             // Elastic contributes to the same nuclear clock, even when
                             // the secondary inelastic generation limit is reached.
                             if(enable_inelastic &&
-                               ((kProductionSecondaryPath && !BroadBeam) ? false : use_all_elastic) && !generic_recoil && (sec_in_ct || (kProductionSecondaryPath ? false : use_unified_water))) {
+                               use_all_elastic && !generic_recoil && (sec_in_ct || (kProductionSecondaryPath ? false : use_unified_water))) {
                                 const int p=sec_elastic_proj;
                                 const float rate=all_elastic.template species_total_rate<kCachedElasticTotals>(p,(kProductionSecondaryPath ? false : use_unified_water)?25:sec_ct_material,sec_e_u);
                                 if(rate<0) {
@@ -664,12 +698,12 @@
                             }
                             if(unified_secondary && !sec_urban_range_term){
                                 auto draw=[&]() {
-                                    if constexpr(kCarbonCtPointReuse)
+                                    if constexpr(kProductionSecondaryPath || kWaterMeanOnly)
                                         return unified_em_loss<false,true>(unified_secondary_state,
-                                            sec_e,sec_step_mm,enable_secondary_energy_straggling,
+                                            sec_e,sec_step_mm,kMeanOnly ? false : enable_secondary_energy_straggling,
                                             unified_secondary_pre,unified_secondary_uniform,&unified_secondary_point);
                                     else return unified_em_loss(unified_secondary_state,sec_e,sec_step_mm,
-                                        enable_secondary_energy_straggling,unified_secondary_pre,unified_secondary_uniform);
+                                        kMeanOnly ? false : enable_secondary_energy_straggling,unified_secondary_pre,unified_secondary_uniform);
                                 }();
                                 if(!draw.valid){
                                     record_unified_em_failure(unified_failure_count,unified_failure_records,40+static_cast<int>(draw.failure_stage),unified_secondary_state.section,transport_z,transport_a,sec_e,sec_local_density_g_per_cm3,sec_step_mm);
@@ -1384,7 +1418,6 @@
                             }
 
                             ++sec_steps;
-                            ++local_sec_steps;
 
                         }
 
@@ -1431,8 +1464,6 @@
                         }
                         if(segment_paused){
                             SecondaryResumeState saved;
-                            saved.sec_terminal_recorded=sec_terminal_recorded;
-                            saved.unified_secondary_escaped_ct=unified_secondary_escaped_ct;
                             saved.continuous_species_tally=continuous_species_tally;
                             saved.sec_e=sec_e;
                             saved.sec_x=sec_x;
@@ -1446,7 +1477,6 @@
                             saved.pending_sec_bin=pending_sec_bin;
                             saved.pending_sec_voxel=pending_sec_voxel;
                             saved.unified_secondary_counter=unified_secondary_counter;
-                            saved.unified_secondary_state=unified_secondary_state;
                             saved.nuclear_tau_remaining=nuclear_tau_remaining;
                             saved.nuclear_tau_active=nuclear_tau_active;
                             saved.nuclear_tau_rng_step=nuclear_tau_rng_step;
@@ -1459,18 +1489,12 @@
                             saved.urban.sec_global_urban_boundary=sec_global_urban_boundary;
                             }
                             saved.local_sec_rate_queries=local_sec_rate_queries;
-                            saved.local_sec_steps=local_sec_steps;
 
-                                for(int j=0;j<4;++j)saved.he4_audit[j]=he4_audit[j];
-
-                            resume_states[state_idx]=saved;resume_ready[state_idx]=1;keep[active_pos]=1;
+                            resume_states[state_idx] = saved;
+                            keep[active_pos] = kCarbonMB && generic_recoil ? 2U : 1U;
                             return; // Suspend: no terminal scoring or audit flush.
                         }
 
-                        // Small per-step deposits must not contend directly on
-                         {
-
-                        }
                         // Small per-step deposits must not contend directly on
                         // one global species scalar. Preserve original scoring
                         // guards and reduce per track; all replay breaks arrive
@@ -1486,7 +1510,7 @@
                                                   local_sec_rate_queries);
                         schneider_diag_add_device(schneider_diag_device,
                                                   SchneiderDiagSlot::SecondarySteps,
-                                                  local_sec_steps);
+                                                  sec_steps);
 
                         const bool step_limited =
                             sec_e > energy_cutoff_MeV && sec_steps >= kSecondaryMaxSteps;
@@ -1600,27 +1624,59 @@
                                         };
                 return resident_launch(std::type_identity<SecondaryTransportKernel<
                                                                  Pipeline, kProductionSecondaryPath,
-                                                                 BroadBeam, kSecGlobalUrban,
+                                                                 BroadBeam, kSecGlobalUrban, kMeanOnly, kUnifiedOnly,
                                                                  kWaterBroadbeamSecondary>>{},
                     sycl::range<1>(active_size), secondary_kernel);
                 };
+                // Once all generic recoils have stopped, every surviving
+                // track in this generation uses the unified EM package.
+                const auto launch_secondary_round = [&](auto ct, auto mean, auto urban, unsigned n) {
+                    if constexpr (kCarbonMB && decltype(mean)::value) {
+                        if (unified_only) {
+                            ++unified_rounds;
+                            return launch_kernel(ct, mean, urban, std::false_type{}, n, std::true_type{});
+                        }
+                    }
+                    return launch_kernel(ct, mean, urban, std::false_type{}, n, std::false_type{});
+                };
                 auto round_event = [&]() {
-                    if constexpr(BroadBeam &&
-                        (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam>)) {
-                        if(broadbeam_water_secondary_specialize)
-                            return launch_secondary_round(std::false_type{}, std::false_type{}, std::true_type{}, resume_active);
+                    if constexpr (!kMetalTransport) {
+                        if (use_unified_water && !enable_ct_grid && enable_voxel_scoring &&
+                            !enable_secondary_energy_straggling) {
+                            if constexpr (BroadBeam)
+                                return launch_secondary_round(std::false_type{}, std::true_type{}, std::false_type{}, resume_active);
+                            else if (global_urban)
+                                return launch_secondary_round(std::false_type{}, std::true_type{}, std::true_type{}, resume_active);
+                        }
+                        // Dedicated CT workers use FE for patient secondaries.
+                        if constexpr (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam> ||
+                                      std::is_same_v<Pipeline, pipelines::ProtonMinibeam> ||
+                                      std::is_same_v<Pipeline, pipelines::CarbonMinibeam>) {
+                            if (enable_ct_grid && !use_unified_water && enable_voxel_scoring &&
+                                ct_secondary_exact_faces && ct_skip_homogeneous_face_clamp &&
+                                !enable_secondary_energy_straggling)
+                                return launch_secondary_round(std::true_type{}, std::true_type{}, std::false_type{}, resume_active);
+                        }
+                    } else if constexpr (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam>) {
+                        if (broadbeam_water_secondary_specialize)
+                            return launch_kernel(std::false_type{}, std::false_type{}, std::false_type{},
+                                                 std::true_type{}, resume_active, std::false_type{});
                     }
                     if constexpr(BroadBeam &&
                         (std::is_same_v<Pipeline, pipelines::CarbonBroadbeam>)) {
-                        if(broadbeam_ct_secondary_specialize)
+                        // Omit the fluctuation sampler only for the mean-only CT kernel.
+                        if (broadbeam_ct_secondary_specialize) {
+                            if (!kMetalTransport && !enable_secondary_energy_straggling)
+                                return launch_secondary_round(std::true_type{}, std::true_type{}, std::false_type{}, resume_active);
                             return launch_secondary_round(std::true_type{}, std::false_type{}, std::false_type{}, resume_active);
+                        }
                     }
                     if constexpr (!BroadBeam) {
                         constexpr bool kMinibeamFe =
                             (std::is_same_v<Pipeline, pipelines::ProtonMinibeam> ||
                              std::is_same_v<Pipeline, pipelines::CarbonMinibeam>);
                         if (global_urban && !(kMinibeamFe && enable_ct_grid))
-                            return launch_secondary_round(std::false_type{}, std::true_type{}, std::false_type{}, resume_active);
+                            return launch_secondary_round(std::false_type{}, std::false_type{}, std::true_type{}, resume_active);
                     }
                     return launch_secondary_round(std::false_type{}, std::false_type{}, std::false_type{}, resume_active);
                 }();
@@ -1638,26 +1694,47 @@
                 const auto compact_start=std::chrono::steady_clock::now();
                 const unsigned resume_groups=(resume_active+255)/256;
                 queue.parallel_for(sycl::nd_range<1>(resume_groups*256,256),[=](sycl::nd_item<1> it){
-                    const auto i=it.get_global_linear_id();const unsigned flag=i<resume_active?keep[i]:0;
+                    const auto i=it.get_global_linear_id();const unsigned kind=i<resume_active?keep[i]:0;
+                    const unsigned flag = kind != 0;
+#if defined(MYGO_ADAPTIVECPP_METAL)
+                    constexpr bool recoil = false;
+#else
+                    const bool recoil = kCarbonMB && sycl::any_of_group(it.get_group(), kind == 2);
+#endif
                     const auto rank=sycl::exclusive_scan_over_group(it.get_group(),flag,sycl::plus<unsigned>());
                     if(i<resume_active)ranks[i]=rank;
-                    if(it.get_local_linear_id()==255)block_counts[it.get_group_linear_id()]=rank+flag;
+                    // The last lane holds the block total after the exclusive scan.
+                    if (it.get_local_linear_id() == 255)
+                        block_counts[it.get_group_linear_id()] = (rank + flag) | (recoil ? 512U : 0U);
                 });
 
-                    queue.single_task([=](){unsigned sum=0;for(unsigned i=0;i<resume_groups;++i){block_offsets[i]=sum;sum+=block_counts[i];}*active_count=sum;});
+                    queue.single_task([=](){
+                        unsigned sum = 0, recoil = 0;
+                        for (unsigned i=0; i<resume_groups; ++i) {
+                            block_offsets[i] = sum;
+                            const auto entry = block_counts[i];
+                            sum += kCarbonMB ? entry & 511U : entry;
+                            recoil |= entry & 512U;
+                        }
+                        active_count[0] = sum;
+                        active_count[1] = recoil;
+                    });
                     queue.parallel_for(sycl::range<1>(resume_active),[=](sycl::id<1> id){const auto i=id[0];if(keep[i])next_order[block_offsets[i/256]+ranks[i]]=active_order[i];});
-                    queue.copy(active_count,&resume_active,1).wait_and_throw();
+                    unsigned next[2];
+                    queue.copy(active_count, next, 2).wait_and_throw();
+                    resume_active = next[0];
+                    unified_only = next[1] == 0;
 
                 std::swap(active_order,next_order);
                 compact_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-compact_start).count();
                 }
                 if (segment_secondaries) std::cout<<"[segmented-secondary] rounds="<<segment_rounds
-                    <<" tail_rounds="<<tail_rounds<<" tail_s="<<generation_tail_seconds
+                    <<" unified_rounds="<<unified_rounds<<" tail_rounds="<<tail_rounds<<" tail_s="<<generation_tail_seconds
                     <<" kernel_s="<<generation_kernel_seconds
                     <<" compaction_s="<<compact_seconds
                     <<" begin="<<batch_begin<<" end="<<generation_end<<"\n";
                 mem_tracker.free(resume_states);
-                for(auto* ptr:{resume_ready,active_order,next_order,keep,ranks,block_counts,block_offsets,active_count})mem_tracker.free(ptr);
+                for(auto* ptr:{active_order,next_order,keep,ranks,block_counts,block_offsets,active_count})mem_tracker.free(ptr);
                 const auto batch_end = generation_end;
                 generation_begin = batch_end;
                 queue.copy(secondary_count_device, &secondary_count_host, 1)

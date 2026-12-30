@@ -1710,18 +1710,29 @@ CorrelatedScatteringStep water_ion_fermi_eyges_tail_step(
     const auto core_power = core_ratio * core_ratio / radiation_length_mm;
     const auto core_theta_sigma = sycl::sqrt(core_power * path_length_mm);
 
-    const auto normal_pair = [&](const std::uint32_t dimension) {
-        const auto u0 = sycl::fmax(
-            rng::uniform01(seed, history_id, step_index, dimension), 1.0e-12F);
-        const auto u1 = rng::uniform01(
-            seed, history_id, step_index, dimension + 1U);
+    const auto normal_pair = [](float u0, float u1) {
+        u0 = sycl::fmax(u0, 1.0e-12F);
         constexpr float two_pi = 6.2831853071795864769F;
         const auto radius = sycl::sqrt(-2.0F * sycl::log(u0));
+#if defined(MYGO_ADAPTIVECPP_METAL)
         return Direction3F{radius * sycl::cos(two_pi * u1),
                            radius * sycl::sin(two_pi * u1), 0.0F};
+#else
+        float cosine;
+        const float sine = sycl::sincos(two_pi * u1, &cosine);
+        return Direction3F{radius * cosine, radius * sine, 0.0F};
+#endif
     };
-    const auto angle_normal = normal_pair(random_dimension);
-    const auto displacement_normal = normal_pair(random_dimension + 2U);
+    // FE starts at dimension 40 (primary) or 100 (secondary).
+    // Both Box-Muller pairs use consecutive words of one Philox block.
+    const auto core = rng::random_block(seed, history_id, step_index, random_dimension);
+    const auto lane = [&](unsigned offset) {
+        if (random_dimension % 4U)
+            return rng::uniform01(seed, history_id, step_index, random_dimension + offset);
+        return rng::uniform01_from_word(core[offset]);
+    };
+    const auto angle_normal = normal_pair(lane(0), lane(1));
+    const auto displacement_normal = normal_pair(lane(2), lane(3));
     auto local_theta_x = core_theta_sigma * angle_normal.x;
     auto local_theta_y = core_theta_sigma * angle_normal.y;
     const auto independent_displacement_sigma = sycl::sqrt(
@@ -1754,7 +1765,9 @@ CorrelatedScatteringStep water_ion_fermi_eyges_tail_step(
         const auto dimension = random_dimension + 32U + 3U * tail_index;
         const auto location = rng::uniform01(
             seed, history_id, step_index, dimension);
-        const auto tail_normal = normal_pair(dimension + 1U);
+        const auto tail_normal = normal_pair(
+            rng::uniform01(seed, history_id, step_index, dimension + 1U),
+            rng::uniform01(seed, history_id, step_index, dimension + 2U));
         const auto tail_theta_x = tail_sigma * tail_normal.x;
         const auto tail_theta_y = tail_sigma * tail_normal.y;
         const auto remaining_path = path_length_mm * (1.0F - location);

@@ -30,13 +30,13 @@ if (!f_in_copper) {
     const auto ion=f_hoisted_beamline_ion;
     const auto response=beamline_em.at(1,ion);
     if(!response.valid()){f_fail(4);break;}
-    f_path=sycl::fmin(f_path,response.range(f_energy));
-    const auto mean=response.mean_loss(f_energy,f_path);
+    const auto range = response.range(f_energy);
+    f_path=sycl::fmin(f_path,range);
     std::uint64_t draw_index=0;
     auto uniform=[&](){return (rng::random_u32(f_seed ^ 0xA17B09D5C628E341ULL,f_stream,
         (std::uint64_t(f_step)<<32)|draw_index++,124)>>8)*0x1p-24f;};
-    const auto draw=sample_beamline_fluctuation(f_energy,beamline_em.species[ion].mass_MeV,
-        f_charge,f_a,mean,f_path,response,minibeam_copper_fragment_enable_energy_straggling,uniform);
+    const auto draw=sample_beamline_loss(f_energy,beamline_em.species[ion].mass_MeV,
+        f_charge,f_a,range,f_path,response,minibeam_copper_fragment_enable_energy_straggling,uniform);
     if(!draw.valid){f_fail(5);break;}
     f_energy=sycl::fmax(0.f,f_energy-draw.loss);
     f_x += f_path * f_direction.x;
@@ -111,11 +111,9 @@ if (!f_in_copper) {
     if (f_terminal_tau) *f_terminal_tau += f_native_inelastic_rate * f_path;
     const auto f_range = f_scattering.current_range_mm;
     if (f_path >= f_range) { f_energy = 0; break; }
-    auto f_mean = f_context.dedx(f_energy) * f_path;
-    if (f_mean > 0.02F * f_energy) f_mean = f_energy - f_context.energy(f_range - f_path);
     std::uint64_t f_draw_index = 0;
     auto f_uniform = [&]() { return (rng::copper_loss_u32(f_seed,f_stream,f_step,f_draw_index++) >> 8) * 0x1p-24f; };
-    const auto f_draw=sample_beamline_fluctuation(f_energy,f_mass,f_charge,f_a,f_mean,f_path,
+    const auto f_draw=sample_beamline_loss(f_energy,f_mass,f_charge,f_a,f_range,f_path,
         f_context.beamline_point,minibeam_copper_fragment_enable_energy_straggling,f_uniform);
     f_count(f_draw.valid ? copper_proton_fragment_loss_slot : copper_proton_loss_failure_slot);
     if (!f_draw.valid) break;
