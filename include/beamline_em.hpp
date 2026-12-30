@@ -1,5 +1,7 @@
 #pragma once
 #include "unrestricted_csda.hpp"
+#include <algorithm>
+#include "detail/em_energy_index.hpp"
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -15,15 +17,23 @@ struct BeamlineEmRecord { std::uint32_t offset,count; };
 struct BeamlineEmNode { float energy,stopping,ion_variance,universal_variance; };
 static_assert(sizeof(BeamlineEmMaterial)==12 && sizeof(BeamlineEmSpecies)==12 &&
               sizeof(BeamlineEmRecord)==8 && sizeof(BeamlineEmNode)==16);
+using BeamlineEnergyIndex = EmEnergyIndex<40>;  // total MeV
 struct BeamlineEmPoint {
     const BeamlineEmNode* nodes{};
     const double* ranges{};
     std::uint32_t count{};
     BeamlineEmMaterial material{};
     float density_scale{1.f}; // recoil mass-stopping bank: actual density; beamline: 1
+    const unsigned* energy_index{};
     bool valid() const { return nodes && ranges && count>=2 && density_scale>0 && std::isfinite(density_scale); }
     unsigned cell(float e) const {
         unsigned lo=0,hi=count-1;
+        if (energy_index) {
+            const auto b = BeamlineEnergyIndex::bucket(e);
+            const unsigned begin = energy_index[b];
+            lo = std::min(count - 2, begin ? begin - 1 : 0);
+            hi = std::min(hi, energy_index[b + 1]);
+        }
         while(hi-lo>1){unsigned mid=(lo+hi)/2;if(nodes[mid].energy<=e)lo=mid;else hi=mid;}
         return lo;
     }
@@ -59,10 +69,13 @@ struct BeamlineEmPoint {
             (r.stopping-l.stopping)/(r.energy-l.energy));
     }
     // Only for an already validated same-energy/material Urban proposal.
-    float mean_loss_with_range(float e,float path,float r) const {
+    float mean_loss_with_range(float e,float path,float r,float stopping) const {
         if(path>=r)return e;
-        const float loss=dedx(e)*path;
+        const float loss=stopping*path;
         return loss>.02f*e ? e-energy(r-path) : loss;
+    }
+    float mean_loss_with_range(float e,float path,float r) const {
+        return path >= r ? e : mean_loss_with_range(e,path,r,dedx(e));
     }
     float mean_loss(float e,float path) const {
         return mean_loss_with_range(e,path,range(e));
@@ -75,14 +88,17 @@ struct BeamlineEmView {
     const BeamlineEmNode* nodes{};
     const double* ranges{};
     unsigned species_count{};
+    const unsigned* energy_index{};
     int projectile(int z,int a) const {
         for(unsigned i=0;i<species_count;++i)if(species[i].z==unsigned(z)&&species[i].a==unsigned(a))return i;
         return -1;
     }
     BeamlineEmPoint at(unsigned material,int ion) const {
         if(material>=2 || ion<0 || unsigned(ion)>=species_count)return {};
-        const auto r=records[material*species_count+ion];
-        return {nodes+r.offset,ranges+r.offset,r.count,materials[material]};
+        const auto row = material*species_count+ion;
+        const auto r=records[row];
+        return {nodes+r.offset,ranges+r.offset,r.count,materials[material],1.f,
+                energy_index ? energy_index + row * BeamlineEnergyIndex::stride : nullptr};
     }
 };
 struct BeamlineEmPackage {
@@ -91,6 +107,15 @@ struct BeamlineEmPackage {
     std::vector<BeamlineEmRecord> records;
     std::vector<BeamlineEmNode> nodes;
     std::vector<double> ranges;
+    std::vector<unsigned> make_energy_index() const {
+        std::vector<unsigned> index(records.size() * BeamlineEnergyIndex::stride);
+        for (std::size_t r = 0; r < records.size(); ++r) {
+            const auto record = records[r];
+            BeamlineEnergyIndex::build_row(index.data() + r * BeamlineEnergyIndex::stride,
+                                           nodes.data() + record.offset, record.count);
+        }
+        return index;
+    }
     static BeamlineEmPackage load(const std::filesystem::path&);
     BeamlineEmView view() const {return {materials.data(),species.data(),records.data(),nodes.data(),ranges.data(),unsigned(species.size())};}
 };

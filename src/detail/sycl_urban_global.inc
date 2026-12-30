@@ -51,7 +51,8 @@ inline void urban_global_prepare(
     bool boundary,UrbanV2TrackState state,std::uint64_t seed,std::uint64_t history,
     std::uint64_t step,float actual_density=0.f,
     const UnifiedEmPoint* ct_loss=nullptr,
-    const BeamlineEmPoint* recoil_loss=nullptr) {
+    const BeamlineEmPoint* recoil_loss=nullptr,
+    const UnifiedEmPointStep* prepared=nullptr) {
     p.valid=false;p.state=state;p.cell=cell;p.position=position;p.direction=direction;p.energy=energy;
     UrbanLossContext context=view.at(material,ion,energy);
     if(!context.valid() || !cell.valid || !(true_ceiling>0))return;
@@ -74,9 +75,15 @@ inline void urban_global_prepare(
     p.material.radlen_mm=m.radiation_length_mm/density_ratio;p.material.projectile_z=s.z;
     p.material.projectile_a=s.a;p.material.mass_mev=s.mass_mev;
     p.material.density_g_per_cm3=m.density*density_ratio;
+    // The medium proposal is still at the same energy and density as
+    // the EM preparation. Recoils carry a separate stopping table.
+    if (!context.valid()) return;
+    const float range=prepared && ct_loss && !recoil_loss ? prepared->range : context.range(energy);
+    const float lambda=context.lambda(energy);
+    if (!(range>0.f) || !sycl::isfinite(range) || !(lambda>0.f)) return;
     p.limit=copper_urban_v2_limit_step_with_range(true_ceiling,energy,p.material,
         urban_v2_safety_at(position.x,position.y,position.z,cell.safety),boundary,
-        p.state,context.range(energy),seed,history,step,0);
+        p.state,range,seed,history,step,0,lambda);
     if(!p.limit.valid)return;
     p.geom_path=sycl::fmin(p.limit.g_msc_mm,cell.face_distance);
     bool guard=false;

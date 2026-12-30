@@ -700,13 +700,16 @@
                 throw std::runtime_error("Full beamline EM lacks a native Cu fragment");
         if(retain_physics_device)beamline_em_resident=resident_tables(context->impl_->resident_beamline_em,
             input_cache_key(config.minibeam_em_package_file),"beamline-em");
+        auto* index = beamline_em_resident && beamline_em_resident->contains("energy_index")
+            ? beamline_em_resident->template get<unsigned>("energy_index")
+            : upload_table(beamline_em_resident, "energy_index", p.make_energy_index());
         beamline_em = {
             upload_table(beamline_em_resident, "materials", p.materials),
             upload_table(beamline_em_resident, "species", p.species),
             upload_table(beamline_em_resident, "records", p.records),
             upload_table(beamline_em_resident, "nodes", p.nodes),
             upload_table(beamline_em_resident, "ranges", p.ranges),
-            unsigned(p.species.size())};
+            unsigned(p.species.size()), index};
         std::cout<<"[beamline-em] unrestricted electronic mean/range/dispersion; species="<<p.species.size()<<'\n';
     }
     float* minibeam_copper_xs_energies_device = nullptr;
@@ -717,10 +720,7 @@
     CopperElasticRecord* copper_fragment_elastic_device = nullptr;
     std::uint32_t* copper_fragment_elastic_offsets = nullptr;
     std::uint32_t minibeam_copper_elastic_count = 0;
-    std::uint32_t* minibeam_copper_elastic_brackets_device = nullptr;
-    std::uint32_t minibeam_copper_elastic_bracket_bins = 0;
-    float minibeam_copper_elastic_bracket_first_energy = 0.0F;
-    float minibeam_copper_elastic_bracket_inverse_width = 0.0F;
+    CopperElasticGrid copper_elastic_grid{};
     float* minibeam_copper_ion_xs_device = nullptr;
     std::uint8_t* minibeam_copper_ion_xs_present_device = nullptr;
     float* minibeam_copper_ion_min_energy_device = nullptr;
@@ -856,38 +856,14 @@
         minibeam_copper_interactions_device = upload_cu("interactions", tables.interactions);
         minibeam_copper_products_device = upload_cu("products", tables.products);
         minibeam_copper_elastic_count = static_cast<std::uint32_t>(elastic.size());
-        {
-            // Search brackets for the per-step nearest-record rate lookup;
-            // each is widened by one record and verified again on device.
-            constexpr std::uint32_t bins = 8192;
-            const double first = elastic.front().energy_MeV_per_u;
-            const double width = (static_cast<double>(elastic.back().energy_MeV_per_u) - first) / bins;
-            if (elastic.size() > 2 && width > 0.0) {
-                if (minibeam_copper_resident && minibeam_copper_resident->contains("elastic_brackets")) {
-                    minibeam_copper_elastic_brackets_device = minibeam_copper_resident->get<std::uint32_t>("elastic_brackets");
-                } else {
-                    std::vector<float> energies(elastic.size());
-                    for (std::size_t i = 0; i < elastic.size(); ++i) energies[i] = elastic[i].energy_MeV_per_u;
-                    std::vector<std::uint32_t> brackets(2 * bins);
-                    for (std::uint32_t bin = 0; bin < bins; ++bin) {
-                        const auto low_energy = static_cast<float>(first + width * bin);
-                        const auto high_energy = static_cast<float>(first + width * (bin + 1));
-                        auto lower = static_cast<std::size_t>(
-                            std::upper_bound(energies.begin(), energies.end(), low_energy) - energies.begin());
-                        lower = lower >= 2 ? lower - 2 : 0;
-                        auto upper = static_cast<std::size_t>(
-                            std::upper_bound(energies.begin(), energies.end(), high_energy) - energies.begin());
-                        upper = std::min(upper + 1, energies.size() - 1);
-                        brackets[2 * bin] = static_cast<std::uint32_t>(lower);
-                        brackets[2 * bin + 1] = static_cast<std::uint32_t>(upper);
-                    }
-                    minibeam_copper_elastic_brackets_device = upload_cu("elastic_brackets", brackets);
-                }
-                minibeam_copper_elastic_bracket_bins = bins;
-                minibeam_copper_elastic_bracket_first_energy = static_cast<float>(first);
-                minibeam_copper_elastic_bracket_inverse_width = static_cast<float>(1.0 / width);
-            }
-        }
+        const auto& groups = inputs.get<std::vector<CopperElasticGroup>>(
+            cu_el_key + "|energy_groups", [&] { return copper_elastic_groups(elastic); });
+        copper_elastic_grid.groups = upload_cu("elastic_groups", groups);
+        copper_elastic_grid.size = static_cast<std::uint32_t>(groups.size());
+        copper_elastic_grid.first = groups.front().energy;
+        if (groups.size() > 1)
+            copper_elastic_grid.inverse_step = (groups.size() - 1) /
+                (groups.back().energy - groups.front().energy);
         minibeam_copper_node_count = static_cast<std::uint32_t>(tables.energy_nodes.size());
         minibeam_copper_event_count = static_cast<std::uint32_t>(tables.interactions.size());
         minibeam_copper_product_count = static_cast<std::uint32_t>(tables.products.size());
@@ -1070,7 +1046,9 @@
         std::cout << "[history-chunk-size] backend default=" << history_chunk
                   << "\n";
     }
-    history_chunk = std::max<std::size_t>(1, history_chunk);
+    // A minibeam shard needs at most one continuation slot per history.
+    if constexpr (!BroadBeam)
+        history_chunk = std::min<std::size_t>(history_chunk, number_of_histories);
 
     const auto initial_energy_MeV = static_cast<float>(config.initial_total_energy_MeV());
     const auto beam_energy_spread = static_cast<float>(config.beam_energy_spread);

@@ -7,6 +7,10 @@
 #include <vector>
 
 namespace carbon {
+// Indices into the canonical target order shared by the bank builder and lookup.
+inline constexpr std::array<std::size_t,2> water_targets{0,3};
+static_assert(kSchneiderCanonicalZ[water_targets[0]] == 1 && kSchneiderCanonicalZ[water_targets[1]] == 8);
+
 struct PureWaterMaterial {
     double density_g_cm3{}, radiation_length_g_cm2{}, mean_excitation_energy_eV{};
     double hydrogen_mass_fraction{};
@@ -24,6 +28,7 @@ struct MaterialNuclearRateView {
     const MaterialRateDomain* domains{};
     std::size_t projectiles{}, energies{};
     double minimum{}, step{};
+    template<bool WaterOnly = false>
     MaterialMaskedRates evaluate(std::size_t p, double energy) const noexcept {
         MaterialMaskedRates out;
         if (!partials || !domains || p>=projectiles || energies<2 || !(step>0) ||
@@ -32,7 +37,9 @@ struct MaterialNuclearRateView {
         auto node=static_cast<std::size_t>(pos);
         if(node>=energies-1) node=energies-2;
         const double f=pos-node;
-        for(std::size_t t=0;t<13;++t) {
+        constexpr auto count = WaterOnly ? water_targets.size() : kSchneiderNumTargets;
+        for(std::size_t k=0;k<count;++k) {
+            const auto t = WaterOnly ? water_targets[k] : k;
             const auto& d=domains[p*13+t];
             // Mask at query energy BEFORE interpolation, matching CT v3.
             if(!d.supported || energy<d.minimum || energy>d.maximum) continue;

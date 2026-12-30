@@ -174,15 +174,12 @@
                     direction_x=step.direction.x; direction_y=step.direction.y; direction_z=step.direction.z;
                     air_urban_boundary=step.boundary_crossed;
                     const auto response=material.loss_context.beamline_point;
-                    const auto mean=response.mean_loss_with_range(energy_MeV,
-                        step.final_true_path_mm,step.current_range_mm);
-                    std::uint64_t draw_index=0;
                     // Step-keyed stream (same Philox key as the legacy air draws).
-                    const auto air_loss_key=rng::fluctuation_step_key(
+                    auto air_loss_state = rng::fluctuation_step_key(
                         spot_seed ^ 0xA17B09D5C628E341ULL,rng_history,air_urban_step);
-                    auto uniform=[&](){return rng::splitmix_unit24(air_loss_key,draw_index++);};
-                    const auto draw=sample_beamline_fluctuation(energy_MeV,primary_rest_mass_MeV,
-                        primary_atomic_number,primary_mass_number,mean,step.final_true_path_mm,
+                    auto uniform = [&]() { return rng::next_splitmix_unit24(air_loss_state); };
+                    const auto draw=sample_beamline_loss(energy_MeV,primary_rest_mass_MeV,
+                        primary_atomic_number,primary_mass_number,step.current_range_mm,step.final_true_path_mm,
                         response,minibeam_copper_enable_energy_straggling,uniform);
                     if(!draw.valid){urban_record_first_failure(minibeam_event_counts_device,
                         rng_history,air_urban_step,0U,107);return false;}
@@ -295,8 +292,17 @@
                                 const auto cu=minibeam_point_in_copper(position_x_mm+1.0e-5F*direction_x,position_y_mm+1.0e-5F*direction_y,
                                     minibeam_cos,minibeam_sin,minibeam_body,minibeam_slit_count,minibeam_slit_width,
                                     minibeam_slit_pitch,0.5F*minibeam_slit_length,minibeam_slit_offset);
-                                const auto energy=sycl::min(15U,static_cast<unsigned>(sycl::fmax(0.F,energy_MeV)/continuation_max_energy*16));
-                                saved.order_bucket=(cu?16:0)+energy;
+                                const auto energy=sycl::min(beamline_energy_bins-1,static_cast<unsigned>(
+                                    sycl::fmax(0.F,energy_MeV)/continuation_max_energy*beamline_energy_bins));
+                                // Separate near-slit copper tracks from bulk copper on resume.
+                                // Used only for queue order, never for a material decision.
+                                const float u = minibeam_cos*position_x_mm+minibeam_sin*position_y_mm-minibeam_slit_offset;
+                                const float du = minibeam_cos*direction_x+minibeam_sin*direction_y;
+                                const float offset = u-nearest_minibeam_slit(u,minibeam_slit_pitch)*minibeam_slit_pitch;
+                                const float reach = sycl::fabs(du)*beamline_segment_steps*minibeam_copper_max_step;
+                                const bool near_slit = sycl::fabs(offset) < 0.5F*minibeam_slit_width+reach+minibeam_copper_max_step;
+                                const unsigned group = cu ? (near_slit ? 1U : 2U) : 0U;
+                                saved.order_bucket=group*beamline_energy_bins+energy;
                                 const auto rank=atomic_add_relaxed<std::uint32_t>(*beamline_resume_count, 1U);
                                 if(rank<chunk_count)beamline_resume_output[rank]=slot;
                                 return;
@@ -349,17 +355,8 @@
                         const auto energy_u = energy_MeV * inverse_mass_number;
                         copper_loss_context = urban_device.at(cu_urban_material, cu_urban_ion, energy_MeV);
                         copper_loss_context.beamline_point = cu_beamline_point;
-                        const auto rate_elastic_index = minibeam_elastic_nearest_bracketed(
-                            minibeam_copper_elastic_device,
-                            minibeam_copper_elastic_count, energy_u,
-                            minibeam_copper_elastic_brackets_device,
-                            minibeam_copper_elastic_bracket_bins,
-                            minibeam_copper_elastic_bracket_first_energy,
-                            minibeam_copper_elastic_bracket_inverse_width);
                         const auto rate_elastic = minibeam_copper_enable_elastic
-                            ? minibeam_copper_elastic_device[
-                                  rate_elastic_index].macroscopic_rate_per_mm
-                            : 0.0F;
+                            ? copper_elastic_grid.rate(energy_u) : 0.0F;
                         const auto rate_inelastic = (minibeam_copper_enable_inelastic &&
                                                      energy_u >= minibeam_copper_primary_min_energy_u)
                             ? minibeam_linear_table(
@@ -486,17 +483,14 @@
                         const auto range=urban_v2_proposal ? correlated_scattering.current_range_mm :
                             response.range(energy_MeV);
                         if(true_loss_path_mm>=range){removed_energy+=energy_MeV;energy_MeV=0;break;}
-                        const auto mean_loss=response.mean_loss_with_range(
-                            energy_MeV,true_loss_path_mm,range);
-                        std::uint64_t draw_index=0;
                         // Step-keyed stream (same Philox key as copper_loss_u32).
-                        const auto copper_loss_key=rng::fluctuation_step_key(
+                        auto copper_loss_state = rng::fluctuation_step_key(
                             spot_seed ^ 0xC05F9D7A6B3E2149ULL,rng_history,beamline_step);
-                        auto uniform=[&](){return rng::splitmix_unit24(copper_loss_key,draw_index++);};
-                        const auto draw=sample_beamline_fluctuation<
+                        auto uniform = [&]() { return rng::next_splitmix_unit24(copper_loss_state); };
+                        const auto draw=sample_beamline_loss<
                             std::is_same_v<Pipeline,pipelines::ProtonMinibeam>>(
                             energy_MeV,primary_rest_mass_MeV,primary_atomic_number,primary_mass_number,
-                            mean_loss,true_loss_path_mm,response,minibeam_copper_enable_energy_straggling,uniform);
+                            range,true_loss_path_mm,response,minibeam_copper_enable_energy_straggling,uniform);
                         atomic_add_relaxed<std::uint64_t>(minibeam_event_counts_device[draw.valid?copper_proton_primary_loss_slot:copper_proton_loss_failure_slot], 1U);
                         if(!draw.valid)break;
                         const auto proposed_loss=draw.loss;
@@ -528,13 +522,8 @@
                         // Post-loss rates are used only to select a real nuclear candidate.
                         if (collision_in_step) {
                             const auto collision_energy_u = energy_MeV * inverse_mass_number;
-                            const auto elastic_index = minibeam_elastic_nearest(
-                                minibeam_copper_elastic_device,
-                                minibeam_copper_elastic_count, collision_energy_u);
                             const auto elastic_rate = minibeam_copper_enable_elastic
-                                ? minibeam_copper_elastic_device[
-                                      elastic_index].macroscopic_rate_per_mm
-                                : 0.0F;
+                                ? copper_elastic_grid.rate(collision_energy_u) : 0.0F;
                             const auto inelastic_rate = (minibeam_copper_enable_inelastic &&
                                                          collision_energy_u >= minibeam_copper_primary_min_energy_u)
                                 ? minibeam_linear_table(
@@ -554,7 +543,7 @@
                                         minibeam_copper_elastic_device,
                                         minibeam_copper_elastic_count, collision_energy_u,
                                         rng::uniform01(spot_seed, rng_history,
-                                                       beamline_step, 63));
+                                                       beamline_step, 63), &copper_elastic_grid);
                                     const auto& sample = minibeam_copper_elastic_device[
                                         sample_index];
                                     const auto outcome = elastic_two_body(
