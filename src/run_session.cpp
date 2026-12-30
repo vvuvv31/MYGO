@@ -31,8 +31,8 @@ void prepare_source(TransportConfig& config,ImmutableInputCache& inputs) {
     config.primary_spot_batch=std::move(batch);
     config.validate();
 }
-void write_result(const TransportConfig& config,const TransportResult& result,
-                  const std::filesystem::path& directory) {
+std::future<void> write_result(const TransportConfig& config,TransportResult& result,
+                  const std::filesystem::path& directory, bool overlap) {
     const auto quality=evaluate_run_quality(config,result);
     write_run_quality_report_json(directory/"quality_report.json",quality);
     write_energy_ledger_json(directory/"energy_ledger.json",config,result);
@@ -42,14 +42,20 @@ void write_result(const TransportConfig& config,const TransportResult& result,
     }
     if(!quality.accepted && config.run_mode==RunMode::production)
         throw std::runtime_error(quality.summary());
-    if(config.enable_voxel_scoring && !config.voxel_dose_mhd_output_file.empty())
-        write_dense_voxel_dose_mhd(config.voxel_dose_mhd_output_file,config,result);
+    std::future<void> dose;
+    if(config.enable_voxel_scoring && !config.voxel_dose_mhd_output_file.empty()) {
+        const bool async = overlap && quality.accepted && config.letd_output_prefix.empty();
+        dose = write_dense_voxel_dose_mhd(config.voxel_dose_mhd_output_file, config,
+            std::move(result.voxel_deposited_energy_MeV), async ? std::launch::async : std::launch::deferred);
+        if (!async) dose.get();
+    }
     if(!config.letd_output_prefix.empty())
         write_dense_voxel_let_mhd(config.letd_output_prefix,config,result);
     if (!config.smk.points.empty())
         write_smk_mhd(directory / "smk", config, result);
     if(!quality.accepted)throw std::runtime_error(quality.summary());
     std::cout<<"Quality status: "<<quality.status()<<"\nQuality report: "<<directory/"quality_report.json"<<'\n';
+    return dose;
 }
 }
 void run_session(const CliState& cli) {
@@ -72,12 +78,16 @@ void run_session(const CliState& cli) {
     }
     std::cout<<"SYCL device: "<<describe_sycl_device(batches.front().config.device)<<'\n';
     auto context=std::make_unique<SyclTransportContext>(batches.front().config.device);
+    // Bound output to one in-flight batch. The last batch includes the drain,
+    // so summed batch wall times include all conversion and output work.
+    std::future<void> pending;
     for(std::size_t i=0;i<batches.size();++i) {
         const auto start=std::chrono::steady_clock::now();const auto& batch=batches[i];const auto& config=batch.config;
         const auto& stopping=inputs.get<StoppingPowerTable>(input_cache_key(config.primary_stopping_power_file),[&]{
             return StoppingPowerTable::from_csv(config.primary_stopping_power_file);});
-        const auto result=run_transport(config,stopping,context.get());
-        write_result(config,result,batch.output_directory);
+        auto result=run_transport(config,stopping,context.get());
+        if (pending.valid()) pending.get();
+        pending = write_result(config,result,batch.output_directory,i+1 < batches.size());
         std::cout<<"[batch-wall] index="<<i<<" seconds="<<std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()
                  <<" histories="<<config.number_of_histories<<'\n';
     }

@@ -4,24 +4,18 @@
 #include "energy_loss_fluctuation.hpp"
 #include <algorithm>
 #include <cmath>
-#include <bit>
+#include "detail/em_energy_index.hpp"
 #include <limits>
 #include <cstdint>
 #include <sycl/sycl.hpp>
 namespace carbon {
-// Exponent buckets narrow only the native full-response node search.
-inline constexpr unsigned unified_em_index_stride = 257;
-inline std::vector<unsigned> build_unified_em_index(const UnifiedEmPackage &package) {
-    std::vector<unsigned> index(package.records.size() * unified_em_index_stride);
-    for (unsigned r=0; r<package.records.size(); ++r) {
-        const auto& record=package.records[r]; unsigned cursor=0;
-        for (unsigned bucket=0; bucket<=256; ++bucket) {
-            const float edge=bucket==0 ? 0.f : bucket>=255
-                ? std::numeric_limits<float>::infinity() : std::ldexp(1.f,int(bucket)-127);
-            while (cursor<record.node_count && package.nodes[record.node_offset+cursor].energy<edge)
-                ++cursor;
-            index[r*unified_em_index_stride+bucket]=cursor;
-        }
+using MediumEnergyIndex = EmEnergyIndex<33>;  // MeV/u
+inline std::vector<unsigned> build_unified_em_index(const UnifiedEmPackage& package) {
+    std::vector<unsigned> index(package.records.size() * MediumEnergyIndex::stride);
+    for (unsigned r = 0; r < package.records.size(); ++r) {
+        const auto& record = package.records[r];
+        MediumEnergyIndex::build_row(index.data() + r * MediumEnergyIndex::stride,
+                                     package.nodes.data() + record.node_offset, record.node_count);
     }
     return index;
 }
@@ -46,10 +40,10 @@ struct UnifiedEmPoint {
     EmContinuousMaterial material{};
     void bounds(float x, unsigned &lo, unsigned &hi) const {
         if (index && x>0 && std::isfinite(x)) {
-            const unsigned bucket=(std::bit_cast<unsigned>(x)>>23)&255;
+            const unsigned bucket = MediumEnergyIndex::bucket(x);
             const unsigned begin=index[bucket], end=index[bucket+1];
             lo=std::min(hi,begin>0 ? begin-1 : 0);
-            hi=std::min(hi,end);
+            hi=std::min(hi,end>0 ? end-1 : 0);
         }
     }
     bool covers(float kinetic) const {
@@ -303,7 +297,7 @@ struct UnifiedEmDevice {
         auto *r = records + material * 18 + ion;
         UnifiedEmPoint p{r, nodes + r->node_offset, density_scale,
                          energy_index
-                             ? energy_index + (material * 18 + ion) * unified_em_index_stride
+                             ? energy_index + (material * 18 + ion) * MediumEnergyIndex::stride
                              : nullptr};
 
         p.continuous = continuous_descriptors + material * 18 + ion;

@@ -18,7 +18,7 @@
     };
 
     auto dose_device_host = copy_vec(dose_device, number_of_bins);
-    auto voxel_dose_device_host = enable_voxel_scoring ? copy_vec(voxel_dose_device, number_of_voxels) : std::vector<DoseAtomicT>{};
+    copy_into(voxel_dose_device, voxel_dose_device_host);
     auto in_fov_device_host = enable_voxel_scoring ? copy_vec(in_fov_dose_device, number_of_bins) : std::vector<DepthAtomicT>{};
     auto smk_ad_host = copy_vec(smk.ad, number_of_voxels);
     auto smk_ad_star_host = copy_vec(smk.ad_star, number_of_voxels);

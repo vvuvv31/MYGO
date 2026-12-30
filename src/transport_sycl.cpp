@@ -81,7 +81,8 @@ struct PrimaryMediumEntryState {
 };
 static_assert(sizeof(PrimaryMediumEntryState) == 64);
 
-template<class Pipeline, bool ProductionPath = false, bool BroadBeam = false, bool SecGlobalUrban = false>
+template<class Pipeline, bool ProductionPath = false, bool BroadBeam = false,
+         bool SecGlobalUrban = false, bool MeanOnly = false, bool UnifiedOnly = false>
 class SecondaryTransportKernel;
 
 #include "detail/sycl_dose_atomic.inc"
@@ -457,65 +458,64 @@ inline std::uint32_t minibeam_elastic_nearest(
                    records[high].energy_MeV_per_u - energy ? low : high;
 }
 
-// Same result as minibeam_elastic_nearest(). A host-built bracket per
-// energy bin narrows the search only when the bracket is verified to hold the
-// unique index with records[low] <= energy < records[low + 1]; the per-step
-// rate lookup otherwise walks ~18 dependent levels of a 254k-record bank.
-inline std::uint32_t minibeam_elastic_nearest_bracketed(
-    const CopperElasticRecord* records, std::uint32_t count, float energy,
-    const std::uint32_t* brackets, std::uint32_t bins, float first_energy,
-    float inverse_bin_width) noexcept {
-    if (!records || count == 0) return 0;
-    if (energy <= records[0].energy_MeV_per_u) return 0;
-    if (energy >= records[count - 1].energy_MeV_per_u) return count - 1;
-    std::uint32_t low = 0, high = count - 1;
-    if (brackets && bins > 0) {
-        const auto bin = static_cast<std::uint32_t>(sycl::clamp(
-            (energy - first_energy) * inverse_bin_width, 0.0F, static_cast<float>(bins - 1)));
-        const auto lower = brackets[2 * bin], upper = brackets[2 * bin + 1];
-        if (lower < upper && upper < count &&
-            records[lower].energy_MeV_per_u <= energy &&
-            records[upper].energy_MeV_per_u > energy) {
-            low = lower;
-            high = upper;
-        }
+// Keep the full angular bank. A group only indexes a run of equal
+// energies and carries its two endpoint rates for nearest-neighbor ties.
+struct alignas(16) CopperElasticGroup {
+    float energy, first_rate, last_rate;
+    std::uint32_t begin;
+};
+
+inline std::vector<CopperElasticGroup> copper_elastic_groups(
+    const std::vector<CopperElasticRecord>& bank) {
+    std::vector<CopperElasticGroup> groups;
+    for (std::uint32_t i = 0; i < bank.size(); ++i) {
+        const auto& r = bank[i];
+        if (groups.empty() || groups.back().energy != r.energy_MeV_per_u)
+            groups.push_back({r.energy_MeV_per_u, r.macroscopic_rate_per_mm,
+                              r.macroscopic_rate_per_mm, i});
+        else
+            groups.back().last_rate = r.macroscopic_rate_per_mm;
     }
-    while (high - low > 1) {
-        const auto middle = low + (high - low) / 2;
-        if (records[middle].energy_MeV_per_u <= energy) low = middle;
-        else high = middle;
-    }
-    return energy - records[low].energy_MeV_per_u <=
-                   records[high].energy_MeV_per_u - energy ? low : high;
+    return groups;
 }
 
-inline std::uint32_t minibeam_elastic_local_sample(
+struct CopperElasticGrid {
+    const CopperElasticGroup* groups{};
+    std::uint32_t size{};
+    float first{}, inverse_step{};
+
+    // Use a uniform-grid prediction only if it brackets the original
+    // FP32 energy. Irregular grids use the same ordering in a binary search.
+    template<bool Upper>
+    std::uint32_t bound(float e) const noexcept {
+        const auto below = [&](float x) { return Upper ? x <= e : x < e; };
+        const float hint = (e - first) * inverse_step;
+        if (hint >= 0.0F && hint < static_cast<float>(size - 1)) {
+            const auto i = static_cast<std::uint32_t>(hint);
+            if (below(groups[i].energy) && !below(groups[i + 1].energy)) return i + 1;
+        }
+        std::uint32_t lo = 0, hi = size;
+        while (lo < hi) {
+            const auto mid = lo + (hi - lo) / 2;
+            if (below(groups[mid].energy)) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    float rate(float e) const noexcept {
+        if (e <= first) return groups[0].first_rate;
+        const auto i = bound<true>(e);
+        if (i == size) return groups[size - 1].last_rate;
+        const auto& a = groups[i - 1];
+        const auto& b = groups[i];
+        return e - a.energy <= b.energy - e ? a.last_rate : b.first_rate;
+    }
+};
+
+inline std::uint32_t minibeam_elastic_sample_window(
     const CopperElasticRecord* records, std::uint32_t count, float energy,
-    float uniform) noexcept {
-    if (!records || count == 0) return 0;
-    // The extraction records contain individual collisions along slowing-down
-    // tracks, not one angular quantile table per exact incident energy.  Exact
-    // nearest-neighbour lookup consequently turns the sampled transfer into a
-    // deterministic function of energy.  Draw from a narrow local energy
-    // window instead; over this interval the G4 elastic response varies slowly,
-    // while the empirical transfer distribution is retained.
-    constexpr float half_window_MeV_per_u = 0.5F;
-    const auto lower_energy = energy - half_window_MeV_per_u;
-    const auto upper_energy = energy + half_window_MeV_per_u;
-    std::uint32_t first = 0, last = count;
-    while (first < last) {
-        const auto middle = first + (last - first) / 2;
-        if (records[middle].energy_MeV_per_u < lower_energy) first = middle + 1;
-        else last = middle;
-    }
-    const auto begin = first;
-    last = count;
-    while (first < last) {
-        const auto middle = first + (last - first) / 2;
-        if (records[middle].energy_MeV_per_u <= upper_energy) first = middle + 1;
-        else last = middle;
-    }
-    const auto end = first;
+    float uniform, std::uint32_t begin, std::uint32_t end) noexcept {
     // Skip zero-cross-section placeholder rows inside the local sampling window
     // so threshold-adjacent elastic draws never sample synthetic zero-transfer records.
     auto active_begin = begin;
@@ -534,6 +534,43 @@ inline std::uint32_t minibeam_elastic_local_sample(
     return active_begin + offset;
 }
 
+inline std::uint32_t minibeam_elastic_local_sample(
+    const CopperElasticRecord* records, std::uint32_t count, float energy,
+    float uniform, const CopperElasticGrid* grid = nullptr) noexcept {
+    if (!records || count == 0) return 0;
+    // The extraction records contain individual collisions along slowing-down
+    // tracks, not one angular quantile table per exact incident energy.  Exact
+    // nearest-neighbour lookup consequently turns the sampled transfer into a
+    // deterministic function of energy.  Draw from a narrow local energy
+    // window instead; over this interval the G4 elastic response varies slowly,
+    // while the empirical transfer distribution is retained.
+    constexpr float half_window_MeV_per_u = 0.5F;
+    const auto lower_energy = energy - half_window_MeV_per_u;
+    const auto upper_energy = energy + half_window_MeV_per_u;
+    if (grid) {
+        const auto lo = grid->bound<false>(lower_energy);
+        const auto hi = grid->bound<true>(upper_energy);
+        return minibeam_elastic_sample_window(records, count, energy, uniform,
+            lo < grid->size ? grid->groups[lo].begin : count,
+            hi < grid->size ? grid->groups[hi].begin : count);
+    }
+    std::uint32_t first = 0, last = count;
+    while (first < last) {
+        const auto middle = first + (last - first) / 2;
+        if (records[middle].energy_MeV_per_u < lower_energy) first = middle + 1;
+        else last = middle;
+    }
+    const auto begin = first;
+    last = count;
+    while (first < last) {
+        const auto middle = first + (last - first) / 2;
+        if (records[middle].energy_MeV_per_u <= upper_energy) first = middle + 1;
+        else last = middle;
+    }
+    const auto end = first;
+    return minibeam_elastic_sample_window(records, count, energy, uniform, begin, end);
+}
+
 #ifndef CARBON_EM_AUDIT_SHARDS
 #define CARBON_EM_AUDIT_SHARDS 64
 #endif
@@ -548,8 +585,7 @@ struct SecondaryUrbanState {
 };
 template<bool Compact>
 struct alignas(16) SecondaryResumeStateT {
-    bool sec_terminal_recorded{};
-    bool unified_secondary_escaped_ct{};
+    // The EM material cache is rebuilt from the first step of each slice.
     ContinuousSpeciesTrackTally continuous_species_tally{};
     float sec_e{};
     float sec_x{};
@@ -563,21 +599,13 @@ struct alignas(16) SecondaryResumeStateT {
     int pending_sec_bin{};
     int pending_sec_voxel{};
     std::uint64_t unified_secondary_counter{};
-    // Preserve optical depth and the rate cache across scheduler slices.
-    UnifiedEmState unified_secondary_state{};
     float nuclear_tau_remaining{};
     bool nuclear_tau_active{};
     std::uint32_t nuclear_tau_rng_step{};
     uint32_t sec_steps{};
     std::uint64_t local_sec_rate_queries{};
-    std::uint64_t local_sec_steps{};
     [[no_unique_address]] std::conditional_t<Compact, EmptySecondaryUrbanState,
                                             SecondaryUrbanState> urban;
-    // Sparse inelastic tallies ([3],[4] of the device audit) are written
-    // directly to the global device audit at event time and are not carried
-    // across continuation launches.
-    std::array<double,4> he4_audit{};
-
 };
 static_assert(sizeof(SecondaryResumeStateT<false>) % 16 == 0);
 static_assert(sizeof(SecondaryResumeStateT<true>) % 16 == 0);
@@ -585,7 +613,8 @@ static_assert(sizeof(SecondaryResumeStateT<true>) % 16 == 0);
 // their RNG identity. Within one species, sorting by an energy bucket keeps a
 // warp reading the same EM node/segment region, which improves L1 locality of
 // the exact-index table probes without changing transport arithmetic.
-inline constexpr unsigned kSecondaryEnergyBucketCount = 16;
+inline constexpr unsigned kSecondaryBinsPerOctave = 16;
+inline constexpr unsigned kSecondaryEnergyBucketCount = 16 * kSecondaryBinsPerOctave;
 inline constexpr unsigned kSecondaryGroupBucketCount =
     19 * kSecondaryEnergyBucketCount;
 inline unsigned secondary_group_bucket(int z, int a, float energy_MeV) {
@@ -593,7 +622,7 @@ inline unsigned secondary_group_bucket(int z, int a, float energy_MeV) {
     const unsigned sp = species >= 0 ? static_cast<unsigned>(species) : 18u;
     unsigned eb = 0u;
     if (energy_MeV > 0.0F) {
-        const float level = sycl::log2(energy_MeV * 8.0F);
+        const float level = kSecondaryBinsPerOctave * sycl::log2(energy_MeV * 8.0F);
         eb = static_cast<unsigned>(sycl::clamp(
             level, 0.0F, static_cast<float>(kSecondaryEnergyBucketCount - 1)));
     }

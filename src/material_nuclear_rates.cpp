@@ -79,7 +79,7 @@ MaterialNuclearRates MaterialNuclearRates::build(const SchneiderMaterialTable& m
     MaterialNuclearRates out;
     out.projectiles_=std::move(projectiles);out.energies_=ne;out.minimum_=emin;out.step_=step;
     out.partials_.assign(out.projectiles_.size()*13*ne,0);out.domains_.resize(out.projectiles_.size()*13);
-    for(std::size_t p=0;p<out.projectiles_.size();++p) for(std::size_t t:{std::size_t{0},std::size_t{3}}) {
+    for(std::size_t p=0;p<out.projectiles_.size();++p) for(std::size_t t:water_targets) {
         const auto d=domain(p,t);
         out.domains_[p*13+t]={d.energy_min_mevu,d.energy_max_mevu,d.has_support!=0};
         std::array<double,25> weights{},rates{};

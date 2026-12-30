@@ -35,15 +35,18 @@ double voxel_mass_kg(const TransportConfig &config) {
 }
 struct ScorerMasses {
     double uniform_mass_kg{};
-    std::shared_ptr<const std::vector<double>> medium;
+    double volume_mm3{};
+    std::shared_ptr<const CtGrid> grid;
     double operator[](std::size_t i) const {
-        return medium ? (*medium)[i] : uniform_mass_kg;
+        if (!grid) return uniform_mass_kg;
+        // Use the original FP64 dose-to-medium mass only at scored voxels.
+        const double density = std::max(1.0e-6, static_cast<double>(grid->density_g_per_cm3[i]));
+        return volume_mm3 * density * 1.0e-6;
     }
 };
 ScorerMasses voxel_masses_kg(const TransportConfig &config) {
     if (!config.enable_ct_grid)
-        return {voxel_mass_kg(config), {}};
-    const auto count = config.number_of_voxels();
+        return {voxel_mass_kg(config), {}, {}};
     const auto volume_mm3 =
         config.voxel_size_x_mm * config.voxel_size_y_mm * config.scorer_spacing_z_mm();
     const auto grid_owner = CtGrid::load(config.ct_grid_file);
@@ -56,22 +59,7 @@ ScorerMasses voxel_masses_kg(const TransportConfig &config) {
         throw std::invalid_argument(
             "CT dose-to-medium requires the voxel scorer grid to match the CT grid");
     }
-    struct Cache {
-        std::shared_ptr<const CtGrid> grid;
-        double volume_mm3{};
-        std::shared_ptr<const std::vector<double>> masses;
-    };
-    thread_local Cache cached;
-    if (cached.grid != grid_owner || cached.volume_mm3 != volume_mm3 || !cached.masses) {
-        auto masses = std::make_shared<std::vector<double>>(count);
-        for (std::size_t i = 0; i < count; ++i) {
-            // Preserve the dose-to-medium density floor and FP64 evaluation.
-            const auto density = std::max(1.0e-6, static_cast<double>(grid.density_g_per_cm3[i]));
-            (*masses)[i] = volume_mm3 * density * 1.0e-6;
-        }
-        cached = {grid_owner, volume_mm3, std::move(masses)};
-    }
-    return {0., cached.masses};
+    return {0., volume_mm3, grid_owner};
 }
 double energy_MeV_to_dose_Gy(double energy_MeV, double mass_kg) {
     if (mass_kg <= 0.0) {
@@ -285,7 +273,8 @@ namespace {
 void write_dense_voxel_field_mhd(const std::filesystem::path& mhd_path,
                                  const TransportConfig& config,
                                  const std::vector<float>& raw,
-                                 const std::string& units_header) {
+                                 const std::string& units_header,
+                                 std::shared_ptr<const CtGrid> grid_owner = {}) {
     if (mhd_path.empty() || raw.size() != config.number_of_voxels())
         throw std::invalid_argument("Invalid dense voxel field output");
     ensure_parent_directory(mhd_path);
@@ -305,6 +294,8 @@ void write_dense_voxel_field_mhd(const std::filesystem::path& mhd_path,
         // little-endian on supported platforms (x86_64 / Arc GPU workstations).
         raw_out.write(reinterpret_cast<const char*>(raw.data()),
                       static_cast<std::streamsize>(raw.size() * sizeof(float)));
+        raw_out.close();
+        if (!raw_out) throw std::runtime_error("Cannot write RAW file: " + raw_path.string());
     }
 
     const auto x_extent_mm = static_cast<double>(nx) * config.voxel_size_x_mm;
@@ -316,7 +307,7 @@ void write_dense_voxel_field_mhd(const std::filesystem::path& mhd_path,
     double origin_y = 0.5 * config.voxel_size_y_mm - 0.5 * y_extent_mm;
     double origin_z = 0.5 * config.scorer_spacing_z_mm();
     if (config.enable_ct_grid && !config.ct_grid_file.empty()) {
-        const auto grid_owner = CtGrid::load(config.ct_grid_file);
+        if (!grid_owner) grid_owner = CtGrid::load(config.ct_grid_file);
         const auto& grid = *grid_owner;
         if (grid.nx == nx && grid.ny == ny && grid.nz == nz &&
             std::abs(static_cast<double>(grid.spacing_x_mm) - config.voxel_size_x_mm) <
@@ -352,6 +343,8 @@ void write_dense_voxel_field_mhd(const std::filesystem::path& mhd_path,
            << "ElementType = MET_FLOAT\n"
            << units_header
            << "ElementDataFile = " << raw_path.filename().string() << '\n';
+    header.close();
+    if (!header) throw std::runtime_error("Cannot write MHD file: " + mhd.string());
 }
 }
 DijColumnStats write_sparse_dij_column(const std::filesystem::path& path,
@@ -409,45 +402,45 @@ DijColumnStats write_sparse_dij_column(const std::filesystem::path& path,
 void write_dense_voxel_dose_mhd(const std::filesystem::path& mhd_path,
                                 const TransportConfig& config,
                                 const TransportResult& result) {
+    write_dense_voxel_dose_mhd(mhd_path, config, result.voxel_deposited_energy_MeV,
+                               std::launch::deferred).get();
+}
+
+std::future<void> write_dense_voxel_dose_mhd(const std::filesystem::path& mhd_path,
+    const TransportConfig& config, std::vector<float> energy, std::launch policy) {
     if (!config.enable_voxel_scoring) {
         throw std::invalid_argument(
             "Dense MHD dose output requested while voxel scoring is disabled");
     }
-    if (result.voxel_deposited_energy_MeV.size() != config.number_of_voxels()) {
+    if (energy.size() != config.number_of_voxels()) {
         throw std::invalid_argument("Transport result voxel count does not match configuration");
     }
     if (mhd_path.empty()) {
         throw std::invalid_argument("Dense MHD output path is empty");
     }
 
-    ensure_parent_directory(mhd_path);
-    const auto masses_kg = voxel_masses_kg(config);
-    const auto nx = config.voxel_bins_x;
-    const auto ny = config.voxel_bins_y;
-    const auto nz = config.number_of_bins();
-    const auto plane_size = nx * ny;
-    const auto count = config.number_of_voxels();
-
-    // MHD RAW layout matches sparse_dose_to_mhd: z major, then y, x fastest.
-    // linear_zyx = iz * nx * ny + iy * nx + ix
-    std::vector<float> raw(count, 0.0F);
-    for (std::size_t iz = 0; iz < nz; ++iz) {
-        for (std::size_t iy = 0; iy < ny; ++iy) {
-            for (std::size_t ix = 0; ix < nx; ++ix) {
-                const auto index_xyz = iz * plane_size + iy * nx + ix;
-                const double energy = static_cast<double>(result.voxel_deposited_energy_MeV[index_xyz]);
-                if (energy == 0.0) {
-                    continue;
-                }
-                const auto linear_zyx = iz * plane_size + iy * nx + ix;
-                // Same index layout as GPU scorer (z-major plane of xy).
-                raw[linear_zyx] =
-                    static_cast<float>(scored_dose_Gy(config, energy, masses_kg[index_xyz]));
-            }
+    // The writer owns the readback vector and shares the cached, immutable CT grid.
+    const auto masses = voxel_masses_kg(config);
+    return std::async(policy, [mhd_path, config, masses, raw = std::move(energy)]() mutable {
+        // Scoring and MHD both use z-major planes with x fastest.
+        const auto convert = [&](std::size_t first, std::size_t last) {
+            for (std::size_t i = first; i < last; ++i)
+                if (raw[i] != 0.f)
+                    raw[i] = static_cast<float>(scored_dose_Gy(config, raw[i], masses[i]));
+        };
+        // Bound the writer to four disjoint ranges on large CT grids.
+        if (masses.grid && raw.size() >= 4 * 1024 * 1024) {
+            std::array<std::future<void>, 3> work;
+            const auto block = raw.size() / 4;
+            for (std::size_t j = 0; j < work.size(); ++j)
+                work[j] = std::async(convert, j * block, (j + 1) * block);
+            convert(3 * block, raw.size());
+            for (auto& task : work) task.get();
+        } else {
+            convert(0, raw.size());
         }
-    }
-
-    write_dense_voxel_field_mhd(mhd_path, config, raw, "DoseUnits = Gy\n");
+        write_dense_voxel_field_mhd(mhd_path, config, raw, "DoseUnits = Gy\n", masses.grid);
+    });
 }
 void write_smk_mhd(const std::filesystem::path& directory, const TransportConfig& config,
                    const TransportResult& result) {

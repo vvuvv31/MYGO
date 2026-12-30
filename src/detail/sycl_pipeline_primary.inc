@@ -104,7 +104,7 @@
         ct_nz == number_of_bins && ct_spacing_x == voxel_size_x_mm &&
         ct_spacing_y == voxel_size_y_mm && ct_spacing_z == depth_bin_width_mm &&
         ct_origin_x == voxel_min_x_mm && ct_origin_y == voxel_min_y_mm && ct_origin_z == 0.0F;
-    // CT proton broadbeam and proton/carbon minibeam continuation. Pending scores and every
+    // Broadbeam and minibeam continuation. Pending scores and every
     // cross-step physics/RNG state survive without resampling or early scoring.
     struct PrimaryContinuation {
         PrimaryMediumEntryState entry{};
@@ -129,18 +129,34 @@
         float interaction_density{};
     };
     static_assert(std::is_trivially_copyable_v<PrimaryContinuation>);
+    const bool water_broadbeam = BroadBeam && !enable_ct_grid && use_unified_water &&
+        enable_voxel_scoring && enable_multiple_scattering && enable_inelastic &&
+        use_schneider_primary_xs &&
+        (std::is_same_v<Pipeline, pipelines::CarbonBroadbeam> ||
+         (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam> && nonion_primary && inverse_mass_number == 1.f));
+    // Keep short water and carbon CT chunks on their original single launch.
+    constexpr unsigned segment_min = 16384;
+    const auto continuation_capacity = std::min<std::size_t>(history_chunk, number_of_histories);
+    const bool shared_ct = broadbeam_ct_primary_specialize && primary_shared_ct_cell;
+    constexpr bool dedicated_minibeam =
+        std::is_same_v<Pipeline, pipelines::ProtonMinibeam> ||
+        std::is_same_v<Pipeline, pipelines::CarbonMinibeam>;
+    const bool water_mb = dedicated_minibeam && compact_minibeam_primary && !enable_ct_grid &&
+        use_unified_water && global_urban && continuation_capacity >= segment_min;
     const bool use_primary_continuation =
-        enable_ct_grid && (std::is_same_v<Pipeline, pipelines::ProtonMinibeam> ||
-                           std::is_same_v<Pipeline, pipelines::CarbonMinibeam> ||
-                           (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam> &&
-                            broadbeam_ct_primary_specialize && primary_shared_ct_cell));
+        water_mb || (dedicated_minibeam && enable_ct_grid) ||
+        (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam> && shared_ct) ||
+        (continuation_capacity >= segment_min &&
+         (water_broadbeam || (std::is_same_v<Pipeline, pipelines::CarbonBroadbeam> && shared_ct)));
+    const unsigned primary_segment_steps =
+        water_broadbeam && std::is_same_v<Pipeline, pipelines::CarbonBroadbeam> ? 128U : 64U;
     auto *continuation_states = use_primary_continuation
-                                    ? mem_tracker.allocate<PrimaryContinuation>(history_chunk)
+                                    ? mem_tracker.allocate<PrimaryContinuation>(continuation_capacity)
                                     : nullptr;
     auto *continuation_input =
-        use_primary_continuation ? mem_tracker.allocate<std::uint32_t>(history_chunk) : nullptr;
+        use_primary_continuation ? mem_tracker.allocate<std::uint32_t>(continuation_capacity) : nullptr;
     auto *continuation_output =
-        use_primary_continuation ? mem_tracker.allocate<std::uint32_t>(history_chunk) : nullptr;
+        use_primary_continuation ? mem_tracker.allocate<std::uint32_t>(continuation_capacity) : nullptr;
     auto *continuation_count =
         use_primary_continuation ? mem_tracker.allocate<std::uint32_t>(1) : nullptr;
     constexpr unsigned continuation_buckets = 27 * 16;
@@ -159,7 +175,7 @@
         continuation_max_energy = std::max(continuation_max_energy, spot.initial_energy_MeV());
     std::vector<sycl::event> continuation_extra_events;
     std::cout << "[primary-continuation] enabled=" << use_primary_continuation
-              << " bytes=" << sizeof(PrimaryContinuation) << " segment_steps=64\n";
+              << " bytes=" << sizeof(PrimaryContinuation) << " segment_steps=" << primary_segment_steps << "\n";
     // Cu/air native-beamline_step continuation keeps both material states and clocks.
     // Checkpoints change scheduling only; terminated tracks still reach the
     // compact entry partition exactly once, including zero-energy_MeV records.
@@ -190,10 +206,12 @@
         use_beamline_continuation ? mem_tracker.allocate<std::uint32_t>(history_chunk) : nullptr;
     auto *beamline_resume_count =
         use_beamline_continuation ? mem_tracker.allocate<std::uint32_t>(1) : nullptr;
+    constexpr unsigned beamline_energy_bins = 128;
+    constexpr unsigned beamline_buckets = 3 * beamline_energy_bins;
     auto *beamline_histogram =
-        use_beamline_continuation ? mem_tracker.allocate<std::uint32_t>(32) : nullptr;
+        use_beamline_continuation ? mem_tracker.allocate<std::uint32_t>(beamline_buckets) : nullptr;
     auto *beamline_offsets =
-        use_beamline_continuation ? mem_tracker.allocate<std::uint32_t>(32) : nullptr;
+        use_beamline_continuation ? mem_tracker.allocate<std::uint32_t>(beamline_buckets) : nullptr;
     if (use_beamline_continuation &&
         (!beamline_states || !beamline_resume_input || !beamline_resume_output ||
          !beamline_resume_count || !beamline_histogram || !beamline_offsets))
@@ -264,6 +282,7 @@
             return queue.parallel_for<Name>(range, [resident_body](sycl::id<1> item) { (*resident_body)(item); });
 #endif
     };
+    std::vector<DoseAtomicT> voxel_dose_device_host;
     std::vector<sycl::event> primary_events;
     primary_events.reserve((compact_minibeam_primary ? 2 : 1) *
                            ((number_of_histories + history_chunk - 1) / history_chunk));
@@ -279,7 +298,7 @@
         std::size_t beamline_lanes=chunk_count;
         unsigned beamline_segment_steps=64;
         std::size_t continuation_lanes=chunk_count;
-        unsigned continuation_segment_steps=64;
+        unsigned continuation_segment_steps=primary_segment_steps;
         const auto launch_primary_chunk = [&](auto uniform_water_path_tag, auto stage_tag) {
             // kKernelStage names a compiled launch/checkpoint policy.
             // kPrimaryStage below selects the shared physical body: continuation
@@ -294,6 +313,10 @@
             constexpr bool kLocalProtonCtPath = primary_stage::is_proton_ct(kKernelStage);
             constexpr bool kLocalCarbonCtPath = primary_stage::is_carbon_ct(kKernelStage);
             constexpr bool kSpecializedCtPath = kLocalProtonCtPath || kLocalCarbonCtPath;
+            constexpr bool kWater = decltype(uniform_water_path_tag)::value;
+            constexpr bool kWaterBB = BroadBeam && kWater;
+            constexpr bool kWaterProton = kWaterBB && std::is_same_v<Pipeline, pipelines::ProtonBroadbeam>;
+            constexpr bool kSpecializedBB = kWaterBB || kSpecializedCtPath;
             constexpr bool kPrimaryElasticTotals =
                 kLocalProtonCtPath ||
                 (kMinibeamCtCache && std::is_same_v<Pipeline, pipelines::ProtonMinibeam>);
@@ -302,13 +325,14 @@
                 (kMinibeamCtCache && std::is_same_v<Pipeline, pipelines::CarbonMinibeam>);
             constexpr bool kBroadBeamCtPath = kSpecializedCtPath;
             // Fold the host-checked projectile (proton / C12).
-            constexpr int kFoldZ = kLocalProtonCtPath ? 1 : kLocalCarbonCtPath ? 6 : 0;
-            constexpr int kFoldA = kLocalProtonCtPath ? 1 : kLocalCarbonCtPath ? 12 : 0;
+            constexpr int kFoldZ = (kLocalProtonCtPath || kWaterProton) ? 1 : kLocalCarbonCtPath ? 6 : 0;
+            constexpr int kFoldA = (kLocalProtonCtPath || kWaterProton) ? 1 : kLocalCarbonCtPath ? 12 : 0;
             static_assert(!kBroadBeamCtPath || BroadBeam);
             constexpr bool kContinuation = primary_stage::is_continuation(kKernelStage);
             constexpr bool kResume = primary_stage::is_resume(kKernelStage);
             constexpr int kPrimaryStage = primary_stage::transport_body(kKernelStage, BroadBeam);
-            constexpr bool kUniformWaterPrimaryPath = decltype(uniform_water_path_tag)::value;
+            // Only the minibeam water path selects Urban scattering.
+            constexpr bool kUniformWaterPrimaryPath = !BroadBeam && kWater;
             // Host eligibility requires global Urban for every split beamline.
             // Downstream CT material handling must not select upstream physics.
             constexpr bool kUrbanBeamlinePath =
@@ -324,8 +348,8 @@
             const auto ct_runtime_primary_mass_number = primary_mass_number;
             const auto ct_runtime_inverse_mass_number = inverse_mass_number;
 
-            return resident_launch(std::type_identity<PrimaryTransportKernel<
-                Pipeline, kUniformWaterPrimaryPath, kKernelStage, BroadBeam>>{},
+            auto submitted = resident_launch(std::type_identity<PrimaryTransportKernel<
+                Pipeline, kWater, kKernelStage, BroadBeam>>{},
             sycl::nd_range<1>{
                 sycl::range<1>{
                     kKernelStage == primary_stage::beamline_queued_children && use_beamline_continuation
@@ -338,12 +362,12 @@
                 // Constexpr-selected values remove unused physics branches;
                 // the host eligibility test proves their runtime equivalence.
                 const auto global_urban = (BroadBeam ? false : ct_runtime_global_urban);
-                const auto enable_ct_grid = kBroadBeamCtPath ? true : ct_runtime_enable_ct_grid;
-                const auto use_unified_water = kBroadBeamCtPath ? false : ct_runtime_use_unified_water;
-                const auto enable_voxel_scoring = kBroadBeamCtPath ? true : ct_runtime_enable_voxel_scoring;
-                const auto enable_multiple_scattering = kBroadBeamCtPath ? true : ct_runtime_enable_multiple_scattering;
-                const auto enable_inelastic = kBroadBeamCtPath ? true : ct_runtime_enable_inelastic;
-                const auto use_schneider_primary_xs = kBroadBeamCtPath ? true : ct_runtime_use_schneider_primary_xs;
+                const auto enable_ct_grid = kSpecializedBB ? kBroadBeamCtPath : ct_runtime_enable_ct_grid;
+                const auto use_unified_water = kSpecializedBB ? kWaterBB : ct_runtime_use_unified_water;
+                const auto enable_voxel_scoring = kSpecializedBB || ct_runtime_enable_voxel_scoring;
+                const auto enable_multiple_scattering = kSpecializedBB || ct_runtime_enable_multiple_scattering;
+                const auto enable_inelastic = kSpecializedBB || ct_runtime_enable_inelastic;
+                const auto use_schneider_primary_xs = kSpecializedBB || ct_runtime_use_schneider_primary_xs;
                 const auto primary_atomic_number = (kFoldZ ? kFoldZ : ct_runtime_primary_atomic_number);
                 const auto primary_mass_number = (kFoldA ? kFoldA : ct_runtime_primary_mass_number);
                 const auto inverse_mass_number = (kFoldA ? 1.0F / static_cast<float>(kFoldA) : ct_runtime_inverse_mass_number);
@@ -473,6 +497,12 @@
                     // after its launch ends; rebind before any resumed query.
                     if(unified_primary_state.tables)unified_primary_state.tables=&unified_device;
                 }
+                // A water broadbeam has a single material and density for the entire slice.
+                UnifiedEmPoint water_point;
+                if constexpr (kWaterBB) {
+                    unified_primary_state = unified_device.select(-1, water_density_g_per_cm3, unified_primary_species);
+                    water_point = unified_primary_state.point();
+                }
                 std::uint64_t em_audit_steps_pending=0, em_audit_loss_pending=0;
                 auto flush_em_audit=[&]() {
                     using AuditRef=sycl::atomic_ref<std::uint64_t,sycl::memory_order::relaxed,sycl::memory_scope::device,sycl::access::address_space::global_space>;
@@ -566,8 +596,9 @@
                             0, sycl::min(voxel_y, static_cast<int>(voxel_bins_y) - 1));
                     }
 
+                    UrbanVoxelCell scored{};
                     if((kUniformWaterPrimaryPath || global_urban)) {
-                        const auto scored=urban_voxel_cell({position_x_mm,position_y_mm,position_z_mm},
+                        scored=urban_voxel_cell({position_x_mm,position_y_mm,position_z_mm},
                             {direction_x,direction_y,direction_z},{voxel_min_x_mm,voxel_min_y_mm,0},
                             {voxel_max_x_mm,voxel_max_y_mm,phantom_length_mm},
                             {voxel_size_x_mm,voxel_size_y_mm,depth_bin_width_mm},voxel_bins_x,voxel_bins_y,number_of_bins);
@@ -618,12 +649,6 @@
                     float step_mm = 0.0F;
                     UnifiedEmPointStep unified_primary_pre;
                     UnifiedEmPoint unified_primary_point;
-                    // Step-keyed fluctuation stream: draw j of this step is SplitMix64
-                    // output j+1 from a Philox key of (history, step-start counter).
-                    // The counter still advances once per draw, so keys never repeat.
-                    std::uint64_t unified_step_counter=0, unified_loss_key=0;
-                    auto unified_uniform=[&](){return rng::splitmix_unit24(unified_loss_key,
-                        unified_primary_counter++ - unified_step_counter);};
                     auto unified_count=[&](int index,std::uint64_t count=1){
                         if(count==0)return; // zero-increment diagnostics must not touch globals
                         {
@@ -632,20 +657,28 @@
                     };
                     {
                         const int section=((!kUniformWaterPrimaryPath && enable_ct_grid))?(in_ct?int(ct_material):-2):-1;
-                        if(!unified_primary_state.valid || unified_primary_state.section!=section ||
-                           unified_primary_state.density!=local_density_g_per_cm3)
-                        {
-                            primary_hadronic_cache.valid=false;
-                            if constexpr(kSharedCtCell && (kLocalProtonCtPath || kLocalCarbonCtPath))
-                                unified_primary_state=unified_device.select_ct(section,local_density_g_per_cm3,unified_primary_species,voxel_index);
-                            else if constexpr(kMinibeamCtCache)
-                                unified_primary_state=unified_device.select_ct(section,local_density_g_per_cm3,unified_primary_species,ct_material_index);
-                            else unified_primary_state=unified_device.select(section,local_density_g_per_cm3,unified_primary_species);
+                        if constexpr (kWaterBB) {
+                            unified_primary_point = water_point;
+                        } else {
+                            if(!unified_primary_state.valid || unified_primary_state.section!=section ||
+                               unified_primary_state.density!=local_density_g_per_cm3)
+                            {
+                                primary_hadronic_cache.valid=false;
+                                if constexpr(kSharedCtCell && (kLocalProtonCtPath || kLocalCarbonCtPath))
+                                    unified_primary_state=unified_device.select_ct(section,local_density_g_per_cm3,unified_primary_species,voxel_index);
+                                else if constexpr(kMinibeamCtCache)
+                                    unified_primary_state=unified_device.select_ct(section,local_density_g_per_cm3,unified_primary_species,ct_material_index);
+                                else unified_primary_state=unified_device.select(section,local_density_g_per_cm3,unified_primary_species);
+                            }
                         }
-                        if(!unified_primary_state.covers(energy_MeV)){
+                        const bool covered = kWaterBB
+                            ? unified_primary_state.valid && unified_primary_point.covers(energy_MeV)
+                            : unified_primary_state.covers(energy_MeV);
+                        if (!covered) {
                             record_unified_em_failure(unified_failure_count,unified_failure_records,1,section,primary_atomic_number,primary_mass_number,energy_MeV,local_density_g_per_cm3,0);
                             unified_count(0);break;}
-                        unified_primary_point=unified_primary_state.point();
+                        if constexpr (!kWaterBB)
+                            unified_primary_point = unified_primary_state.point();
                         unified_primary_pre=unified_primary_point.prepare(energy_MeV);
                         // Geometry and shared nuclear optical depth compete with
                         // the unrestricted residual-range/mean-loss proposal.
@@ -690,6 +723,9 @@
                             {ct_origin_x,ct_origin_y,ct_origin_z},
                             {ct_origin_x+ct_nx*ct_spacing_x,ct_origin_y+ct_ny*ct_spacing_y,ct_origin_z+ct_nz*ct_spacing_z},
                             {ct_spacing_x,ct_spacing_y,ct_spacing_z},ct_nx,ct_ny,ct_nz):
+                            // Inside the water ROI the scoring cell already has the same faces.
+                            // CT continuations keep their separate material lookup.
+                            ((!kContinuation || primary_stage::is_water_mb(kKernelStage)) && scored.valid) ? scored :
                             urban_global_water_cell({position_x_mm,position_y_mm,position_z_mm},
                                 {direction_x,direction_y,direction_z},{voxel_min_x_mm,voxel_min_y_mm,0},
                                 {voxel_max_x_mm,voxel_max_y_mm,phantom_length_mm},
@@ -704,13 +740,12 @@
                         global_urban_material = cached_urban_material;
                         // Lifetime includes proposal, nuclear shortening and
                         // final Urban sampling below; never stored in a queue.
-                        unified_primary_point=unified_primary_state.point();
                         urban_global_prepare(global_urban_proposal, urban_device,global_urban_material,global_urban_ion,
                             energy_MeV,sycl::fmin(step_mm,maximum_step_mm),
                             {position_x_mm,position_y_mm,position_z_mm},{direction_x,direction_y,direction_z},
                             cell,global_urban_boundary,global_urban_state,spot_seed,rng_history,steps,
                             local_density_g_per_cm3,
-                            &unified_primary_point);
+                            &unified_primary_point,nullptr,&unified_primary_pre);
                         if(!global_urban_proposal.valid) {
                             record_unified_em_failure(unified_failure_count,unified_failure_records,70,
                                 in_ct?int(ct_material):-1,primary_atomic_number,primary_mass_number,energy_MeV,local_density_g_per_cm3,step_mm);
@@ -855,12 +890,22 @@
                     float deposited_MeV = 0.0F;
                     if (urban_range_limited) deposited_MeV = energy_MeV;
                     if(!urban_range_limited){
-                        unified_step_counter=unified_primary_counter;
-                        unified_loss_key=rng::fluctuation_step_key(spot_seed,rng_history,unified_step_counter);
+                        // Step-keyed fluctuation stream: draw j of this step is SplitMix64
+                        // output j+1 from a Philox key of (history, step-start counter).
+                        // The counter still advances once per draw, so keys never repeat.
+                        auto loss_state = rng::fluctuation_step_key(
+                            spot_seed, rng_history, unified_primary_counter);
+                        auto unified_uniform = [&]() {
+                            ++unified_primary_counter;
+                            return rng::next_splitmix_unit24(loss_state);
+                        };
                         auto draw=[&](){
-                            if constexpr(kSpecializedCtPath)return unified_em_loss<kLocalProtonCtPath,true,kSpecializedCtPath>(
-                                unified_primary_state,energy_MeV,accepted_loss_path_mm,enable_energy_straggling,
-                                unified_primary_pre,unified_uniform,&unified_primary_point);
+                            // Reuse this step's point without changing the fluctuation sampler.
+                            if constexpr (kSpecializedBB)
+                                return unified_em_loss<kLocalProtonCtPath || kWaterProton, true, kSpecializedCtPath>(
+                                    unified_primary_state, energy_MeV, accepted_loss_path_mm,
+                                    enable_energy_straggling, unified_primary_pre, unified_uniform,
+                                    &unified_primary_point);
                             else return unified_em_loss<kPrimaryStage == primary_stage::full_transport_nonion>(
                                 unified_primary_state, energy_MeV, accepted_loss_path_mm,
                                 enable_energy_straggling, unified_primary_pre,
@@ -1477,10 +1522,17 @@
                 hist_count_add_device(hist_count_ledger_device, kHistTotalSteps, global_history, steps);
                 } // medium stage (or broadbeam transport)
             });
+            // Allocate and touch the readback pages while the first kernel runs.
+            if (enable_voxel_scoring && voxel_dose_device_host.empty())
+                voxel_dose_device_host.resize(number_of_voxels);
+            return submitted;
         };
-        const auto launch_continuation = [&](auto first_stage, auto resume_stage) {
+        const auto launch_continuation = [&]<class UniformWater = std::false_type>(
+            auto first_stage, auto resume_stage, UniformWater = {}) {
             queue.fill(continuation_count, 0U, 1);
-            auto last_event = launch_primary_chunk(std::false_type{}, first_stage);
+            constexpr bool water = UniformWater::value ||
+                                   primary_stage::is_water_bb(decltype(first_stage)::value);
+            auto last_event = launch_primary_chunk(std::bool_constant<water>{}, first_stage);
             unsigned rounds = 0;
             for (;;) {
                 std::uint32_t active = 0;
@@ -1492,7 +1544,7 @@
                 continuation_extra_events.push_back(last_event);
                 continuation_lanes = active;
                 continuation_segment_steps =
-                    (active < 8192 || ++rounds >= 64) ? maximum_primary_steps : 64;
+                    (active < 8192 || ++rounds >= 64) ? maximum_primary_steps : primary_segment_steps;
                 if (continuation_segment_steps == maximum_primary_steps) {
                     water_order_events.push_back(
                         queue.copy(continuation_output, continuation_input, active));
@@ -1513,14 +1565,14 @@
                         active, key, water_order_events);
                 }
                 queue.fill(continuation_count, 0U, 1);
-                last_event = launch_primary_chunk(std::false_type{}, resume_stage);
+                last_event = launch_primary_chunk(std::bool_constant<water>{}, resume_stage);
             }
             return last_event;
         };
         const auto dispatch_primary_chunk = [&]() {
             if constexpr (BroadBeam) {
                 if constexpr (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam>) {
-                    if (broadbeam_ct_primary_specialize && primary_shared_ct_cell)
+                    if (shared_ct)
                         return launch_continuation(
                             std::integral_constant<int,
                                                    primary_stage::proton_ct_shared_cell_begin>{},
@@ -1528,10 +1580,35 @@
                                                    primary_stage::proton_ct_shared_cell_resume>{});
                 }
                 if constexpr (std::is_same_v<Pipeline, pipelines::CarbonBroadbeam>) {
-                    if (broadbeam_ct_primary_specialize && primary_shared_ct_cell)
+                    if (shared_ct) {
+                        if (chunk_count >= segment_min)
+                            return launch_continuation(
+                                std::integral_constant<int, primary_stage::carbon_ct_shared_cell_begin>{},
+                                std::integral_constant<int, primary_stage::carbon_ct_shared_cell_resume>{});
                         return launch_primary_chunk(
                             std::false_type{},
                             std::integral_constant<int, primary_stage::carbon_ct_shared_cell>{});
+                    }
+                }
+                if constexpr (std::is_same_v<Pipeline, pipelines::ProtonBroadbeam>) {
+                    if (water_broadbeam) {
+                        if (chunk_count >= segment_min)
+                            return launch_continuation(
+                                std::integral_constant<int, primary_stage::proton_water_begin>{},
+                                std::integral_constant<int, primary_stage::proton_water_resume>{});
+                        return launch_primary_chunk(std::true_type{},
+                            std::integral_constant<int, primary_stage::full_transport_nonion>{});
+                    }
+                }
+                if constexpr (std::is_same_v<Pipeline, pipelines::CarbonBroadbeam>) {
+                    if (water_broadbeam) {
+                        if (chunk_count >= segment_min)
+                            return launch_continuation(
+                                std::integral_constant<int, primary_stage::carbon_water_begin>{},
+                                std::integral_constant<int, primary_stage::carbon_water_resume>{});
+                        return launch_primary_chunk(std::true_type{},
+                            std::integral_constant<int, primary_stage::full_transport>{});
+                    }
                 }
                 return Pipeline::launch_primary(broadbeam_ct_primary_specialize, nonion_primary,
                                                 primary_atomic_number, primary_mass_number,
@@ -1614,7 +1691,7 @@
                                     pipelines::enqueue_bucket_order(
                                         queue,
                                         {beamline_resume_output, beamline_resume_input,
-                                         beamline_histogram, beamline_offsets, 32},
+                                         beamline_histogram, beamline_offsets, beamline_buckets},
                                         active, key, beamline_order_events);
                                 }
                                 queue.fill(beamline_resume_count, 0U, 1);
@@ -1657,9 +1734,16 @@
                                     water_energy_order[water_energy_offsets[b] + rank] = index[0];
                                 }));
                         }
-                        if constexpr (std::is_same_v<Pipeline, pipelines::ProtonMinibeam> ||
-                                      std::is_same_v<Pipeline, pipelines::CarbonMinibeam>) {
-                            if (use_primary_continuation) {
+                        if constexpr (dedicated_minibeam) {
+                            if (water_mb && chunk_count >= segment_min) {
+                                // Keep the configured Urban water policy across checkpoints.
+                                const auto begin = std::integral_constant<int, primary_stage::water_mb_begin>{};
+                                const auto resume = std::integral_constant<int, primary_stage::water_mb_resume>{};
+                                if (use_minibeam_primary_path)
+                                    return launch_continuation(begin, resume, std::true_type{});
+                                return launch_continuation(begin, resume);
+                            }
+                            if (enable_ct_grid) {
                                 return launch_continuation(
                                     std::integral_constant<int, primary_stage::minibeam_ct_begin>{},
                                     std::integral_constant<int,
@@ -1679,7 +1763,7 @@
 
     }
 
-    // The queue retains chunk order. CT primary continuations read
+    // The queue retains chunk order. Primary continuations read
     // their live counts between segments; other paths wait only on the final
     // event. Account for every continuation kernel in patient/primary timing.
     if (!primary_events.empty()) {
@@ -1742,7 +1826,7 @@
         if(count>copper_primary_child_capacity)
             throw std::runtime_error("Cu primary-child queue overflow; batch rejected without truncation");
         constexpr unsigned child_buckets=9*16*2;
-        const bool continue_children=std::is_same_v<Pipeline,pipelines::CarbonMinibeam>;
+        constexpr bool continue_children=std::is_same_v<Pipeline,pipelines::CarbonMinibeam>;
         auto* child_states=continue_children && count?mem_tracker.allocate<CopperChildContinuation>(count):nullptr;
         auto* child_input=continue_children && count?mem_tracker.allocate<std::uint32_t>(count):nullptr;
         auto* child_output=continue_children && count?mem_tracker.allocate<std::uint32_t>(count):nullptr;
@@ -1752,8 +1836,16 @@
         if(continue_children && count && (!child_states||!child_input||!child_output||!child_count||!child_histogram||!child_offsets))throw std::bad_alloc();
         std::vector<sycl::event> child_order_events;
         if(count) {
-            auto launch_children=[&](auto continuation_tag,bool child_resuming,unsigned child_segment_steps,std::uint32_t child_lanes) {
-                constexpr bool kChildContinuation=decltype(continuation_tag)::value;
+            auto launch_children=[&](auto native_tag, bool child_resuming,
+                                     unsigned child_segment_steps, std::uint32_t child_lanes) {
+                constexpr bool kChildContinuation = continue_children;
+                constexpr bool kNative = decltype(native_tag)::value;
+                const bool copper_native_fragment_transport =
+                    kNative || config.minibeam_copper_fragment_native_transport;
+                const bool minibeam_copper_fragment_enable_energy_straggling =
+                    !kNative && config.minibeam_copper_fragment_enable_energy_straggling;
+                const bool minibeam_copper_exact_material_boundaries =
+                    kNative || config.minibeam_copper_exact_material_boundaries;
                 const auto lanes=std::min<std::size_t>(child_lanes,17408);
                 auto event=resident_launch(std::type_identity<void>{},sycl::nd_range<1>{sycl::range<1>{((lanes+127)/128)*128},sycl::range<1>{128}},
                     [=](sycl::nd_item<1>) {
@@ -1782,7 +1874,11 @@
                     });
                 event.wait_and_throw();copper_primary_child_seconds+=event_duration_seconds(event);
             };
-            if(continue_children) {
+            if constexpr (continue_children) {
+                // Fold the native Cu fragment policy for the segmented carbon queue.
+                const bool native_mean = copper_native_fragment_transport &&
+                    !minibeam_copper_fragment_enable_energy_straggling &&
+                    minibeam_copper_exact_material_boundaries;
                 std::uint32_t remaining=count;
                 for(unsigned round=0;remaining;++round) {
                     queue.fill(copper_primary_child_counts+1,0U,1);
@@ -1792,7 +1888,10 @@
                     // spend a full segment sharing lanes with short-lived fragments.
                     const unsigned segment_steps = (remaining < 8192 || round >= 64)
                         ? 100000U : (round == 0 ? 4U : 64U);
-                    launch_children(std::true_type{}, round != 0, segment_steps, remaining);
+                    if (native_mean)
+                        launch_children(std::true_type{}, round != 0, segment_steps, remaining);
+                    else
+                        launch_children(std::false_type{}, round != 0, segment_steps, remaining);
                     queue.copy(child_count,&remaining,1).wait_and_throw();
                     std::cout<<"[copper-child-continuation-round] round="<<round<<" remaining="<<remaining<<" initial="<<count<<"\n";
                     if(remaining) {

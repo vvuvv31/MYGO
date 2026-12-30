@@ -73,7 +73,7 @@ inline PhiloxBlock philox4x32_10(PhiloxBlock counter,
     return counter;
 }
 
-inline std::uint32_t random_u32(std::uint64_t seed,
+inline PhiloxBlock random_block(std::uint64_t seed,
                                  std::uint64_t history_id,
                                  std::uint64_t interaction_index,
                                  std::uint32_t random_dimension) noexcept {
@@ -84,9 +84,15 @@ inline std::uint32_t random_u32(std::uint64_t seed,
         static_cast<std::uint32_t>(interaction_index),
         static_cast<std::uint32_t>(interaction_index >> 32U) ^ block,
     };
-    const auto generated = philox4x32_10(
+    return philox4x32_10(
         counter, static_cast<std::uint32_t>(seed), static_cast<std::uint32_t>(seed >> 32U));
-    return generated[random_dimension % 4U];
+}
+
+inline std::uint32_t random_u32(std::uint64_t seed,
+                                 std::uint64_t history_id,
+                                 std::uint64_t interaction_index,
+                                 std::uint32_t random_dimension) noexcept {
+    return random_block(seed, history_id, interaction_index, random_dimension)[random_dimension % 4U];
 }
 
 // Copper loss draws have a per-step draw counter. Its upper 32 bits
@@ -101,18 +107,22 @@ inline std::uint32_t copper_loss_u32(std::uint64_t seed,
     return random_u32(seed ^ domain_key, history_id, (step << 32U) | draw, 124U);
 }
 
-inline float uniform01(std::uint64_t seed,
-                       std::uint64_t history_id,
-                       std::uint64_t interaction_index,
-                       std::uint32_t random_dimension) noexcept {
+inline float uniform01_from_word(std::uint32_t word) noexcept {
     // Use the leading 24 bits so every returned float is strictly inside (0, 1).
     constexpr float inverse_two_to_24 = 5.9604644775390625e-8f;
-    const auto bits = random_u32(seed, history_id, interaction_index, random_dimension) >> 8U;
+    const auto bits = word >> 8U;
     const float value = (static_cast<float>(bits) + 0.5f) * inverse_two_to_24;
     // The largest 24-bit midpoint rounds to 1 in FP32. Keep the open
     // interval promised above, so -log(u) cannot create a zero flight.
     // All other draws retain their existing value and counter identity.
     return value < 1.0f ? value : 0x1.fffffep-1f;
+}
+
+inline float uniform01(std::uint64_t seed,
+                       std::uint64_t history_id,
+                       std::uint64_t interaction_index,
+                       std::uint32_t random_dimension) noexcept {
+    return uniform01_from_word(random_u32(seed, history_id, interaction_index, random_dimension));
 }
 
 // MSC-dedicated domain draw (fix C2, versioned, research path).
@@ -192,13 +202,23 @@ inline std::uint64_t fluctuation_step_key(std::uint64_t key_seed,
     return static_cast<std::uint64_t>(block[0]) | (static_cast<std::uint64_t>(block[1]) << 32U);
 }
 
-// Leading 24 bits of SplitMix64 output (index+1) from state key, as in uniform01.
-inline float splitmix_unit24(std::uint64_t key, std::uint64_t index) noexcept {
-    std::uint64_t z = key + (index + 1ULL) * 0x9E3779B97F4A7C15ULL;
+inline constexpr std::uint64_t splitmix_increment = 0x9E3779B97F4A7C15ULL;
+
+inline float splitmix_output24(std::uint64_t z) noexcept {
     z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
     z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
     z ^= z >> 31U;
     return static_cast<float>(static_cast<std::uint32_t>(z >> 40U)) * 0x1p-24f;
+}
+
+// Indexed and sequential draws advance by the same increment modulo 2^64.
+inline float splitmix_unit24(std::uint64_t key, std::uint64_t index) noexcept {
+    return splitmix_output24(key + (index + 1ULL) * splitmix_increment);
+}
+
+inline float next_splitmix_unit24(std::uint64_t& state) noexcept {
+    state += splitmix_increment;
+    return splitmix_output24(state);
 }
 
 }  // namespace carbon::rng
