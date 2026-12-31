@@ -105,7 +105,8 @@ enum : std::size_t {
 };
 }
 
-constexpr std::size_t minibeam_event_counter_count = 171;
+constexpr std::size_t copper_fragment_isotope_fallback_slot = 171; // count + first (Z, A, mapped_A)
+constexpr std::size_t minibeam_event_counter_count = copper_fragment_isotope_fallback_slot + 4;
 constexpr std::size_t copper_primary_lookup_failure_slot = 170;
 constexpr std::size_t copper_fragment_post_loss_null_slot = 169;
 constexpr std::size_t copper_ion_first_failure_slot = 161; // claim + reason/ZA/energy/step/path/tau
