@@ -21,6 +21,7 @@ std::uint64_t tree_bytes(const std::filesystem::path& root) {
 }
 }
 void run_dij(const CliState& cli,TransportConfig base) {
+    base.smk = {}; // Sparse columns only use physical dose.
     if(!base.enable_tps_source || !base.enable_voxel_scoring || base.dose_output_scale!=1 ||
        !base.letd_output_prefix.empty())
         throw std::invalid_argument("Dij requires tpsSource, voxel scoring, dose_output_scale=1 and LET disabled");

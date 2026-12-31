@@ -429,6 +429,8 @@ struct TransportResult {
         IonSpeciesLedgerSchema::metric_count;
     std::vector<double> deposited_energy_MeV;
     std::vector<float> voxel_deposited_energy_MeV;
+    // Additive energy-weighted SMK moments (MeV Gy), same grid as dose.
+    std::vector<float> smk_ad, smk_ad_star, smk_an;
     // Additive LET moments; merge these, never averages of per-batch ratios.
     // Selected estimator: S_e^2 dl / S_e dl or dE^2/dl / dE;
     // dl is always the true ion path, moments have the same units in both modes.

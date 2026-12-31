@@ -17,6 +17,7 @@ MYGO is a standalone, single-source SYCL GPU Monte Carlo transport engine for pr
 
 ## Key Capabilities
 
+- **Optional SMK scoring**: [Ad, AdStar and An voxel maps](SMK.md).
 - **Cross-vendor GPU execution**: Single C++20/SYCL codebase compiled ahead-of-time (AOT) for both **NVIDIA CUDA** and **Intel Arc (Level Zero)** GPUs.
 - **Broadbeam to Minibeam coverage**: Supports proton and carbon-12 transport in both water phantoms and Schneider-calibrated clinical CT grids.
 - **Explicit minibeam beamline geometry**: Transports primaries and charged fragments through upstream air and cylindrical or square multi-slit copper collimators (with arbitrary beam-axis rotation).

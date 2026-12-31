@@ -51,6 +51,8 @@ std::future<void> write_result(const TransportConfig& config,TransportResult& re
     }
     if(!config.letd_output_prefix.empty())
         write_dense_voxel_let_mhd(config.letd_output_prefix,config,result);
+    if (!config.smk.points.empty())
+        write_smk_mhd(directory / "smk", config, result);
     if(!quality.accepted)throw std::runtime_error(quality.summary());
     std::cout<<"Quality status: "<<quality.status()<<"\nQuality report: "<<directory/"quality_report.json"<<'\n';
     return dose;

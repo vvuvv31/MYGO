@@ -1,5 +1,6 @@
 #pragma once
 
+#include "smk.hpp"
 #include "particle.hpp"
 #include "beamline_frame.hpp"
 
@@ -421,6 +422,8 @@ struct TransportConfig {
         "data/medium/stopping_water_carbon.csv"};
     // Dense MetaImage MHD/RAW (total Gy). Empty disables.
     std::filesystem::path voxel_dose_mhd_output_file{};
+    // Populated only when smk_table_file is configured.
+    SmkTable smk;
     // Optional LETd tally; the estimator changes scoring only, never transport.
     // Default: sum(S_e^2 dl)/sum(S_e dl). EnergyDeposition instead scores
     // sum(dE^2/dl)/sum(dE) from actual finite charged-step deposition.
