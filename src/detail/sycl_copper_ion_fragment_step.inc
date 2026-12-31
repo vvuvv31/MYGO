@@ -27,7 +27,24 @@ const auto f_count = [&](std::size_t slot) {
     atomic_add_relaxed<std::uint64_t>(minibeam_event_counts_device[slot], 1U);
 };
 if (!f_in_copper) {
-    const auto ion=f_hoisted_beamline_ion;
+    int ion = f_hoisted_beamline_ion;
+    if (ion < 0) {
+        int best_a = -1, best_diff = 2147483647;
+        for (unsigned k = 0; k < beamline_em.species_count; ++k) {
+            const auto sp = beamline_em.species[k];
+            if (sp.z != static_cast<std::uint32_t>(f_charge)) continue;
+            const int a = static_cast<int>(sp.a);
+            const int da = a > static_cast<int>(f_a) ? a - static_cast<int>(f_a) : static_cast<int>(f_a) - a;
+            if (da > best_diff || (da == best_diff && a >= best_a)) continue;
+            best_diff = da; best_a = a; ion = static_cast<int>(k);
+        }
+        if (best_a >= 0) {
+            auto* iso = minibeam_event_counts_device + copper_fragment_isotope_fallback_slot;
+            if (atomic_add_relaxed<std::uint64_t>(iso[0], 1U) == 0ULL) {
+                iso[1] = f_charge; iso[2] = f_a; iso[3] = static_cast<std::uint64_t>(best_a);
+            }
+        }
+    }
     const auto response=beamline_em.at(1,ion);
     if(!response.valid()){f_fail(4);break;}
     const auto range = response.range(f_energy);
@@ -44,10 +61,31 @@ if (!f_in_copper) {
     f_z += f_path * f_direction.z;
     f_at_boundary = true;
 } else {
-    const auto f_species = f_hoisted_urban_species;
+    int f_species = f_hoisted_urban_species;
+    int f_cu_em = f_hoisted_beamline_ion;
+    if (f_species < 0 || f_cu_em < 0) {
+        int best_a = -1, best_diff = 2147483647;
+        for (unsigned k = 0; k < copper_fragment_urban_device.species_count; ++k) {
+            const auto sp = copper_fragment_urban_device.species[k];
+            if (sp.z != static_cast<std::uint32_t>(f_charge)) continue;
+            const int a = static_cast<int>(sp.a);
+            const int da = a > static_cast<int>(f_a) ? a - static_cast<int>(f_a) : static_cast<int>(f_a) - a;
+            if (da > best_diff || (da == best_diff && a >= best_a)) continue;
+            if (minibeam_copper_enable_elastic &&
+                copper_fragment_elastic_offsets[k + 1] <= copper_fragment_elastic_offsets[k]) continue;
+            const int em = beamline_em.projectile(f_charge, a);
+            if (em < 0) continue;
+            best_diff = da; best_a = a; f_species = static_cast<int>(k); f_cu_em = em;
+        }
+        if (best_a < 0) { f_fail(1); break; }
+        auto* iso = minibeam_event_counts_device + copper_fragment_isotope_fallback_slot;
+        if (atomic_add_relaxed<std::uint64_t>(iso[0], 1U) == 0ULL) {
+            iso[1] = f_charge; iso[2] = f_a; iso[3] = static_cast<std::uint64_t>(best_a);
+        }
+    }
     UrbanLossContext f_context = copper_fragment_urban_device.at(
         f_hoisted_urban_cu_mat, f_species, f_energy);
-    f_context.beamline_point=beamline_em.at(0, f_hoisted_beamline_ion);
+    f_context.beamline_point=beamline_em.at(0, f_cu_em);
     if (f_species < 0 || !f_context.valid()) { f_fail(1); break; }
     const auto f_mass = copper_fragment_urban_device.species[f_species].mass_mev;
     const CopperElasticRecord* f_bank = nullptr;
