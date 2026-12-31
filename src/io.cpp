@@ -387,9 +387,32 @@ DijColumnStats write_sparse_dij_column(const std::filesystem::path& path,
         }
     }
     stats.nnz=out_pairs.size();
-    stats.bytes=32+8*stats.nnz;
+    stats.bytes=32+dij_record_bytes(config)*stats.nnz;
     if(stats.bytes>max_bytes)throw std::runtime_error("Dij storage budget reached; column not written");
     ensure_parent_directory(path);
+#ifdef CARBON_ENABLE_SMK
+    const auto smk_path = path.parent_path() / "smk.bin";
+    const auto smk_temp = smk_path.string() + ".partial";
+    if (!config.smk.points.empty()) {
+        if (result.smk_ad.size()!=n || result.smk_ad_star.size()!=n || result.smk_an.size()!=n)
+            throw std::invalid_argument("Dij requires complete SMK fields");
+        std::ofstream moments(smk_temp, std::ios::binary);
+        moments.exceptions(std::ios::badbit | std::ios::failbit);
+        // Reuse dose indices after the loss-bound fallback. No extra dense matrix.
+        for (const auto& row : out_pairs) {
+            const auto i = row.index;
+            const double factor = norm / masses[i];
+            const float values[] = {static_cast<float>(result.smk_ad[i] * factor),
+                                    static_cast<float>(result.smk_ad_star[i] * factor),
+                                    static_cast<float>(result.smk_an[i] * factor)};
+            for (float value : values)
+                if (!std::isfinite(value) || value < 0)
+                    throw std::runtime_error("Invalid SMK Dij moment");
+            moments.write(reinterpret_cast<const char*>(values), sizeof(values));
+        }
+        moments.close();
+    }
+#endif
     const auto temporary=path.string()+".partial";
     std::ofstream out(temporary,std::ios::binary);out.exceptions(std::ios::badbit|std::ios::failbit);
     const std::uint64_t nv=n,nh=config.number_of_histories;
@@ -397,7 +420,12 @@ DijColumnStats write_sparse_dij_column(const std::filesystem::path& path,
     out.write(reinterpret_cast<const char*>(&nh),8);out.write(reinterpret_cast<const char*>(&stats.nnz),8);
     if(!out_pairs.empty())
         out.write(reinterpret_cast<const char*>(out_pairs.data()), static_cast<std::streamsize>(out_pairs.size()*sizeof(DiskPair)));
-    out.close();std::filesystem::rename(temporary,path);return stats;
+    out.close();
+#ifdef CARBON_ENABLE_SMK
+    if (!config.smk.points.empty()) std::filesystem::rename(smk_temp, smk_path);
+#endif
+    std::filesystem::rename(temporary,path);
+    return stats;
 }
 void write_dense_voxel_dose_mhd(const std::filesystem::path& mhd_path,
                                 const TransportConfig& config,
@@ -442,6 +470,7 @@ std::future<void> write_dense_voxel_dose_mhd(const std::filesystem::path& mhd_pa
         write_dense_voxel_field_mhd(mhd_path, config, raw, "DoseUnits = Gy\n", masses.grid);
     });
 }
+#ifdef CARBON_ENABLE_SMK
 void write_smk_mhd(const std::filesystem::path& directory, const TransportConfig& config,
                    const TransportResult& result) {
     const auto n = config.number_of_voxels();
@@ -457,7 +486,9 @@ void write_smk_mhd(const std::filesystem::path& directory, const TransportConfig
     write("AdStar", result.smk_ad_star);
     write("An", result.smk_an);
 }
+#endif
 
+#ifdef CARBON_ENABLE_LETD
 void write_dense_voxel_let_mhd(const std::filesystem::path& prefix,
                               const TransportConfig& config,
                               const TransportResult& result) {
@@ -497,6 +528,7 @@ void write_dense_voxel_let_mhd(const std::filesystem::path& prefix,
     write_dense_voxel_field_mhd(prefix.string()+"_denominator.mhd", config, d,
         "FieldUnits = MeV\n" + definition);
 }
+#endif
 void write_energy_ledger_json(const std::filesystem::path& path,
                               const TransportConfig& config,
                               const TransportResult& result) {

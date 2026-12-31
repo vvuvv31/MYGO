@@ -1,6 +1,5 @@
 #include "run_session.hpp"
 #include "batch_run.hpp"
-#include "device.hpp"
 #include "io.hpp"
 #include "plan_run.hpp"
 #include "run_quality.hpp"
@@ -44,15 +43,22 @@ std::future<void> write_result(const TransportConfig& config,TransportResult& re
         throw std::runtime_error(quality.summary());
     std::future<void> dose;
     if(config.enable_voxel_scoring && !config.voxel_dose_mhd_output_file.empty()) {
-        const bool async = overlap && quality.accepted && config.letd_output_prefix.empty();
+        bool async = overlap && quality.accepted;
+#ifdef CARBON_ENABLE_LETD
+        async = async && config.letd_output_prefix.empty();
+#endif
         dose = write_dense_voxel_dose_mhd(config.voxel_dose_mhd_output_file, config,
             std::move(result.voxel_deposited_energy_MeV), async ? std::launch::async : std::launch::deferred);
         if (!async) dose.get();
     }
+#ifdef CARBON_ENABLE_LETD
     if(!config.letd_output_prefix.empty())
         write_dense_voxel_let_mhd(config.letd_output_prefix,config,result);
+#endif
+#ifdef CARBON_ENABLE_SMK
     if (!config.smk.points.empty())
         write_smk_mhd(directory / "smk", config, result);
+#endif
     if(!quality.accepted)throw std::runtime_error(quality.summary());
     std::cout<<"Quality status: "<<quality.status()<<"\nQuality report: "<<directory/"quality_report.json"<<'\n';
     return dose;

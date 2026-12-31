@@ -14,7 +14,7 @@ This directory provides the end-to-end toolchain for generating column-wise spar
 
 - **Column streaming**: `mygo --dij-output` simulates one independent spot-energy column at a time while reusing the GPU context and loaded physics packages.
 - **Units & ordering**: Each column stores **Gy per incident primary** (including histories stopped in the copper collimator). Input spot CSV row order defines column order; optimization weights do not scale `Dij`, and zero-weight rows are preserved as columns.
-- **Built-in audits**: Energy conservation, physics lookup coverage, and queue overflow audits run before each column is published. `Dij` mode computes dose only (no $\text{LET}_d$).
+- **Built-in audits**: Energy conservation, physics lookup coverage, and queue overflow audits run before each column is published. `Dij` mode computes dose and optional [SMK moments](../docs/SMK.md) (no $\text{LET}_d$).
 
 ---
 
@@ -126,6 +126,15 @@ save('dij_angle_000_shift_025.mat', 'Dij', 'meta', 'columns', '-v7.3');
 - **`xyz` vs `matrad`**: `xyz` linear index is `ix + nx * (iy + ny * iz)` (0-based on disk); `matrad` permutes rows to `iy + ny * (ix + nx * iz)` for `[ny, nx, nz]` grids. This is an index permutation only—verify that physical CT axes already match.
 - **Memory & storage note**: MATLAB `sparse` matrices store `double` values, whereas native `dose.bin` files store `float32`. Convert one field at a time and account for `.mat` copies in your storage budget; native files are already self-contained.
 
+### Optional sparse SMK matrices
+
+Compile with `-DCARBON_ENABLE_SMK=ON` and set `smk_table_file` in the input template. Use a new campaign directory when changing the table. The fourth MATLAB output loads three sparse matrices with the same dimensions and row ordering as dose. It is empty for dose-only runs. Requesting only the first three outputs skips the extra I/O.
+
+```matlab
+[Dij, meta, columns, smk] = read_maigo_dij(folder, 'xyz');
+% smk.Ad, smk.AdStar, smk.An in Gy^2 per incident primary
+```
+
 ### Native Output Directory Layout
 
 - `grid.json`: CT grid dimensions, spacing, physical origin, and units.
@@ -134,6 +143,7 @@ save('dij_angle_000_shift_025.mat', 'Dij', 'meta', 'columns', '-v7.3');
   - 8-byte magic `MDIJCOL1`
   - `uint64` voxel count, `uint64` incident history count, `uint64` nonzero count
   - Repeated `(uint32 row, float32 dose)` sparse records.
+- Optional `column_XXXXXX/smk.bin` has one little-endian float32 triplet (Ad, AdStar, An) per retained `dose.bin` record, in identical order, without a separate header or indices. Empty columns have a zero-byte sidecar. The `smk` object in `grid.json` describes the layout. Combined binary size is `32 + 20 * nnz` bytes per column, compared with `32 + 8 * nnz` for dose alone.
 - `COMPLETE`: Marker written only after all columns succeed.
 
 ---

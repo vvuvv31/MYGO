@@ -1,6 +1,8 @@
 #pragma once
 
+#ifdef CARBON_ENABLE_SMK
 #include "smk.hpp"
+#endif
 #include "particle.hpp"
 #include "beamline_frame.hpp"
 
@@ -26,10 +28,12 @@ enum class MaterialPhysicsMode : std::uint8_t {
     SchneiderCt = 1,
 };
 
+#ifdef CARBON_ENABLE_LETD
 enum class LetdEstimator : std::uint8_t {
     ElectronicStoppingPower,
     EnergyDeposition,
 };
+#endif
 
 [[nodiscard]] const char* material_physics_mode_name(MaterialPhysicsMode mode) noexcept;
 
@@ -422,8 +426,11 @@ struct TransportConfig {
         "data/medium/stopping_water_carbon.csv"};
     // Dense MetaImage MHD/RAW (total Gy). Empty disables.
     std::filesystem::path voxel_dose_mhd_output_file{};
+#ifdef CARBON_ENABLE_SMK
     // Populated only when smk_table_file is configured.
     SmkTable smk;
+#endif
+#ifdef CARBON_ENABLE_LETD
     // Optional LETd tally; the estimator changes scoring only, never transport.
     // Default: sum(S_e^2 dl)/sum(S_e dl). EnergyDeposition instead scores
     // sum(dE^2/dl)/sum(dE) from actual finite charged-step deposition.
@@ -432,6 +439,7 @@ struct TransportConfig {
     // LET-only electronic recoil stopping for non-proton sources; never replaces
     // transport's total stopping. Proton sources score H1 only at actual medium density.
     std::filesystem::path letd_recoil_electronic_stopping_file{};
+#endif
 
     std::string device{"cuda"};
 

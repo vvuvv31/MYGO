@@ -8,6 +8,7 @@
 using DoseAtomicT = float;
 using DepthAtomicT = DoseAtomicT;
 
+#ifdef CARBON_ENABLE_LETD
 // Both LET estimators score finite charged-particle steps in water/CT.
 // Nuclear-vertex and zero-path cutoff deposits have no associated track
 // length and are excluded. Upstream Cu/air segments are not scored here.
@@ -45,3 +46,4 @@ inline void score_deposition_let(float* numerator, float* denominator,
     const float step_let = deposited_MeV / true_path_mm;
     score_let_moments(numerator, denominator, voxel, step_let, deposited_MeV);
 }
+#endif

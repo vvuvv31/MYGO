@@ -124,6 +124,7 @@ inline T atomic_add_relaxed(T& slot, const T value) noexcept {
         .fetch_add(value);
 }
 
+#ifdef CARBON_ENABLE_SMK
 // Near the Bragg peak thousands of tiny step losses can contribute to one
 // voxel. Accumulate in FP64 on CUDA before converting to the MHD precision.
 #ifdef CARBON_INTEL_GPU_AOT
@@ -142,6 +143,7 @@ struct SmkScorer {
         atomic_add_relaxed(an[voxel], static_cast<SmkAtomic>(loss) * p.zn);
     }
 };
+#endif
 
 inline void atomic_add_keV(std::uint64_t& slot, const float energy_MeV) noexcept {
     atomic_add_relaxed<std::uint64_t>(

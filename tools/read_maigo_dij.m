@@ -1,7 +1,9 @@
-function [Dij,meta,columns] = read_maigo_dij(folder,rowOrder)
+function [Dij,meta,columns,smk] = read_maigo_dij(folder,rowOrder)
 % Read a completed, column-streamed MAIGO matrix, in Gy per incident primary.
 % rowOrder='xyz' (default): x fastest; reshape a column to [nx ny nz].
 % rowOrder='matrad': permute to [ny nx nz], after verifying physical CT axes.
+% Request a fourth output for sparse smk.Ad, smk.AdStar and smk.An
+% (Gy^2 per incident primary). It is [] for dose-only matrices.
 % Save with: save('dij.mat','Dij','meta','columns','-v7.3').
 if nargin<2, rowOrder='xyz'; end
 assert(any(strcmp(rowOrder,{'xyz','matrad'})),'Unknown row order');
@@ -11,6 +13,16 @@ columns=readtable(fullfile(folder,'columns.csv'));
 n=prod(meta.shape_xyz); m=meta.columns;
 assert(height(columns)==m && isequal(columns.column(:),(0:m-1)'),'Column index mismatch');
 Dij=spalloc(n,m,sum(columns.nnz));
+smk=[];
+loadSMK=nargout>=4 && isfield(meta,'smk');
+if loadSMK
+    assert(strcmp(meta.smk.layout,'float32_triplets_in_dose_row_order') && ...
+        isequal(meta.smk.fields(:),{'Ad';'AdStar';'An'}),'Unknown SMK layout');
+    smk=struct();
+    for k=1:3
+        smk.(meta.smk.fields{k})=spalloc(n,m,sum(columns.nnz));
+    end
+end
 for j=1:m
     path=fullfile(folder,sprintf('column_%06d',j-1),'dose.bin');
     f=fopen(path,'r','ieee-le'); assert(f>=0,'Cannot open column');
@@ -34,6 +46,20 @@ for j=1:m
     end
     Dij(:,j)=sparse(idx+1,ones(size(idx)),val,n,1);
     clear closeFile
+    if loadSMK
+        path=fullfile(folder,sprintf('column_%06d',j-1),'smk.bin');
+        info=dir(path);
+        assert(isscalar(info) && info.bytes==12*h(3),'Missing or invalid SMK column');
+        if h(3)==0, continue; end
+        f=fopen(path,'r','ieee-le'); assert(f>=0,'Cannot open SMK column');
+        closeFile=onCleanup(@()fclose(f));
+        values=fread(f,[3 h(3)],'single=>double');
+        clear closeFile
+        assert(numel(values)==3*h(3) && all(isfinite(values(:)) & values(:)>=0),'Invalid SMK values');
+        for k=1:3
+            smk.(meta.smk.fields{k})(:,j)=sparse(idx+1,ones(size(idx)),values(k,:)',n,1);
+        end
+    end
 end
 meta.loaded_row_order=rowOrder;
 end

@@ -3,6 +3,7 @@
 /out/
 /docs/*
 !/docs/BUILDING.md
+!/docs/SMK.md
 __pycache__/
 *.pyc
 /data/

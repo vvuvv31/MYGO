@@ -17,7 +17,7 @@ MYGO is a standalone, single-source SYCL GPU Monte Carlo transport engine for pr
 
 ## Key Capabilities
 
-- **Optional SMK scoring**: [Ad, AdStar and An voxel maps](SMK.md).
+- **Optional SMK scoring**: [Ad, AdStar and An voxel maps and sparse influence matrices](docs/SMK.md).
 - **Cross-vendor GPU execution**: Single C++20/SYCL codebase compiled ahead-of-time (AOT) for both **NVIDIA CUDA** and **Intel Arc (Level Zero)** GPUs.
 - **Broadbeam to Minibeam coverage**: Supports proton and carbon-12 transport in both water phantoms and Schneider-calibrated clinical CT grids.
 - **Explicit minibeam beamline geometry**: Transports primaries and charged fragments through upstream air and cylindrical or square multi-slit copper collimators (with arbitrary beam-axis rotation).
@@ -61,6 +61,24 @@ cmake -S . -B build -G Ninja \
   -DCARBON_CUDA_ARCH=sm_75
 cmake --build build --target mygo -j 4
 ```
+
+#### Optional scoring at build time
+
+Both switches default to `OFF`. The default build omits the corresponding GPU scoring code, buffers and output routines. Enable either option independently, or reconfigure the build above with both:
+
+```bash
+cmake -S . -B build -DCARBON_ENABLE_SMK=ON -DCARBON_ENABLE_LETD=ON
+cmake --build build --target mygo -j 4
+```
+
+| CMake option | YAML setting with `enable_voxel_scoring: true` | Dense output | Sparse Dij |
+|---|---|---|---|
+| `CARBON_ENABLE_SMK` | `smk_table_file: examples/SMK_table.txt` | Ad, AdStar, An (Gy²) | Three sparse moment matrices alongside dose |
+| `CARBON_ENABLE_LETD` | `letd_output_prefix: letd` | LETd, numerator and denominator | Unsupported, omit the prefix |
+
+Compiling a scorer makes it available. The YAML setting activates it for a run. A request for a disabled scorer raises a configuration error. CMake caches explicit settings, so pass `OFF` to disable a previously enabled option.
+
+For [SMK scoring](docs/SMK.md), add the table setting to a dense preset or a TPS spot plan. The [sparse Dij workflow](tools/README.md) stores three float32 moments per retained dose row in `smk.bin`. MATLAB can load these as `smk.Ad`, `smk.AdStar` and `smk.An`. Apply spot weights to the additive moments before calculating biological quantities.
 
 ### 2. Download Physics Assets
 
@@ -153,7 +171,7 @@ Hard maximum step caps (`1.0 mm` / `0.5 mm` / `0.05 mm`) override YAML step-cap 
 
 ## Dose-Averaged Electronic LET (LETd)
 
-Dose-to-medium is always scored. Enable optional dose-averaged electronic LET scoring in YAML:
+Build with `-DCARBON_ENABLE_LETD=ON`. Keep the preset’s legacy `LET: false` setting and enable scoring with the output prefix in YAML:
 
 ```yaml
 letd_output_prefix: letd

@@ -21,10 +21,12 @@ std::uint64_t tree_bytes(const std::filesystem::path& root) {
 }
 }
 void run_dij(const CliState& cli,TransportConfig base) {
-    base.smk = {}; // Sparse columns only use physical dose.
-    if(!base.enable_tps_source || !base.enable_voxel_scoring || base.dose_output_scale!=1 ||
-       !base.letd_output_prefix.empty())
-        throw std::invalid_argument("Dij requires tpsSource, voxel scoring, dose_output_scale=1 and LET disabled");
+    if(!base.enable_tps_source || !base.enable_voxel_scoring || base.dose_output_scale!=1)
+        throw std::invalid_argument("Dij requires tpsSource, voxel scoring and dose_output_scale=1");
+#ifdef CARBON_ENABLE_LETD
+    if(!base.letd_output_prefix.empty())
+        throw std::invalid_argument("Dij requires LET disabled");
+#endif
     if(base.spots_enable_upstream_air_energy_loss && base.minibeam_frame.enabled)
         throw std::invalid_argument("Framed Cu/air transport already includes upstream air loss");
     auto plan=TpsSourcePlan::from_config(base,true);
@@ -55,7 +57,7 @@ void run_dij(const CliState& cli,TransportConfig base) {
     constexpr std::uint64_t GiB=1ULL<<30;
     const auto limit=static_cast<std::uint64_t>(cli.dij_max_gib*GiB);
     const auto reserve=static_cast<std::uint64_t>(cli.dij_min_free_gib*GiB);
-    const std::uint64_t worst=32+8*base.number_of_voxels()+(16ULL<<20);
+    const std::uint64_t worst=32+dij_record_bytes(base)*base.number_of_voxels()+(16ULL<<20);
     if(std::filesystem::space(parent).available<reserve+worst)
         throw std::runtime_error("Insufficient free space for a Dij column and reserve");
     std::filesystem::create_directory(root);
@@ -64,8 +66,14 @@ void run_dij(const CliState& cli,TransportConfig base) {
                     -0.5*base.voxel_bins_y*base.voxel_size_y_mm,0};
     if(base.enable_ct_grid){const auto g=CtGrid::load(base.ct_grid_file);origin[0]=g->origin_x_mm;origin[1]=g->origin_y_mm;origin[2]=g->origin_z_mm;}
     {
-        std::ofstream out(root/"grid.json");out<<std::setprecision(17)
+        std::ofstream out(root/"grid.json");
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out<<std::setprecision(17)
           <<"{\"format\":\"MDIJCOL1\",\"units\":\"Gy/incident_primary\",\"row_order\":\"x+nx*(y+ny*z)\","
+#ifdef CARBON_ENABLE_SMK
+          <<(base.smk.points.empty() ? "" :
+             R"("smk":{"file":"smk.bin","fields":["Ad","AdStar","An"],"units":"Gy^2/incident_primary","layout":"float32_triplets_in_dose_row_order"},)")
+#endif
           <<"\"shape_xyz\":["<<base.voxel_bins_x<<','<<base.voxel_bins_y<<','<<base.number_of_bins()<<"],"
           <<"\"spacing_mm\":["<<base.voxel_size_x_mm<<','<<base.voxel_size_y_mm<<','<<base.scorer_spacing_z_mm()<<"],"
           <<"\"origin_low_edge_mm\":["<<origin[0]<<','<<origin[1]<<','<<origin[2]<<"],"

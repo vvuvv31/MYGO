@@ -929,8 +929,11 @@
                             energy_MeV,
                             deposited_MeV);
                     }
+#ifdef CARBON_ENABLE_SMK
                     const float smk_primary_e_u = energy_MeV * inverse_mass_number;
+#endif
                     auto local_voxel_deposit_MeV = deposited_MeV;
+#ifdef CARBON_ENABLE_LETD
                     if (let_numerator_device && letd_estimator == LetdEstimator::EnergyDeposition) {
                         // Reuse the dose scorer's step voxel, including its face
                         // ownership, rather than locating the same step again.
@@ -952,6 +955,7 @@
                                 accepted_loss_path_mm);
                         }
                     }
+#endif
                     if (bin != pending_primary_bin) {
                         if (pending_primary_depth_MeV > 0.0) {
                             atomic_add_relaxed<DepthAtomicT>(dose_device[pending_primary_bin], static_cast<DepthAtomicT>(pending_primary_depth_MeV));
@@ -974,7 +978,9 @@
                     // Score the ionization loss locally in depth and voxel scorers.
                     pending_primary_depth_MeV += deposited_MeV;
                     if (enable_voxel_scoring && primary_score_cell_valid) {
+#ifdef CARBON_ENABLE_SMK
                         smk.score(primary_scoring_voxel, primary_atomic_number, smk_primary_e_u, local_voxel_deposit_MeV);
+#endif
                         pending_primary_voxel_MeV += local_voxel_deposit_MeV;
 
                         if (in_fov_dose_device != nullptr && pending_primary_bin >= 0 &&
@@ -1171,7 +1177,9 @@
                                 hist_energy_add_device(hist_energy_ledger_device, kHistUntrackedNuclear, global_history, static_cast<double>(scat.recoil_ke_MeV));
                             } else if (scat.recoil_ke_MeV > 0.0F) {
                                 if (enable_voxel_scoring && primary_score_cell_valid) {
+#ifdef CARBON_ENABLE_SMK
                                     smk.score(primary_scoring_voxel, primary_atomic_number, smk_primary_e_u, scat.recoil_ke_MeV);
+#endif
                                     pending_primary_voxel_MeV += scat.recoil_ke_MeV;
                                 }
                                 history_deposited_MeV += scat.recoil_ke_MeV;
@@ -1269,7 +1277,9 @@
 
                         pending_primary_depth_MeV += local_deposit;
                         if (enable_voxel_scoring && primary_score_cell_valid) {
+#ifdef CARBON_ENABLE_SMK
                             smk.score(primary_scoring_voxel, primary_atomic_number, smk_primary_e_u, local_deposit);
+#endif
                             pending_primary_voxel_MeV += local_deposit;
                         }
                         history_deposited_MeV += local_deposit;
@@ -1392,7 +1402,9 @@
                             } else {
                                 pending_primary_depth_MeV += product.kinetic_energy_MeV;
                                 if (enable_voxel_scoring && primary_score_cell_valid) {
+#ifdef CARBON_ENABLE_SMK
                                     smk.score(primary_scoring_voxel, product.z, product.kinetic_energy_MeV / product.a, product.kinetic_energy_MeV);
+#endif
                                     pending_primary_voxel_MeV += product.kinetic_energy_MeV;
                                 }
 
@@ -1464,7 +1476,9 @@
                     }
                     pending_primary_depth_MeV += cutoff_energy_MeV;
                     if ((enable_voxel_scoring) && pending_primary_voxel < static_cast<std::size_t>(number_of_voxels)) {
+#ifdef CARBON_ENABLE_SMK
                         smk.score(pending_primary_voxel, primary_atomic_number, cutoff_energy_MeV * inverse_mass_number, cutoff_energy_MeV);
+#endif
                         pending_primary_voxel_MeV += cutoff_energy_MeV;
                         if (in_fov_dose_device != nullptr && pending_primary_bin >= 0 &&
                             pending_primary_bin < static_cast<int>(number_of_bins)) {

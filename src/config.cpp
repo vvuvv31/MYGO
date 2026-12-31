@@ -1370,10 +1370,18 @@ TransportConfig load_config(const std::filesystem::path& path) {
         }
     }
     if (parse_bool(values,"LET",false))
-        throw std::invalid_argument("The eight presets use dose scoring with LET off");
-    if (config.enable_voxel_scoring && values.contains("smk_table_file"))
+        throw std::invalid_argument("Use letd_output_prefix with -DCARBON_ENABLE_LETD=ON instead of LET=true");
+    if (values.contains("smk_table_file")) {
+#ifdef CARBON_ENABLE_SMK
+        if (!config.enable_voxel_scoring)
+            throw std::invalid_argument("smk_table_file requires enable_voxel_scoring=true");
         config.smk = SmkTable::load(resolve_input_path_from_config(
             parse_path(values, "smk_table_file", {}), path));
+#else
+        throw std::invalid_argument("smk_table_file requires -DCARBON_ENABLE_SMK=ON");
+#endif
+    }
+#ifdef CARBON_ENABLE_LETD
     if (const auto it = values.find("letd_estimator"); it != values.end()) {
         if (it->second == "electronic_stopping_power")
             config.letd_estimator = LetdEstimator::ElectronicStoppingPower;
@@ -1393,6 +1401,11 @@ TransportConfig load_config(const std::filesystem::path& path) {
     if (!config.letd_recoil_electronic_stopping_file.empty())
         config.letd_recoil_electronic_stopping_file = resolve_input_path_from_config(
             config.letd_recoil_electronic_stopping_file, path);
+#else
+    // Presets specify an inactive estimator even for dose-only runs.
+    if (values.contains("letd_output_prefix") || values.contains("letd_recoil_electronic_stopping_file"))
+        throw std::invalid_argument("LETd scoring requires -DCARBON_ENABLE_LETD=ON");
+#endif
 
     const auto device = values.find("device");
     if (device != values.end()) {

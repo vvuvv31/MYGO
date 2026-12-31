@@ -23,6 +23,8 @@ option(CARBON_ENABLE_PROTON_BROADBEAM "Compile proton broadbeam transport" ON)
 option(CARBON_ENABLE_PROTON_MINIBEAM "Compile proton minibeam transport" ON)
 option(CARBON_ENABLE_CARBON_BROADBEAM "Compile carbon broadbeam transport" ON)
 option(CARBON_ENABLE_CARBON_MINIBEAM "Compile carbon minibeam transport" ON)
+option(CARBON_ENABLE_SMK "Compile dense and sparse SMK moment scoring" OFF)
+option(CARBON_ENABLE_LETD "Compile dense dose-averaged LET scoring" OFF)
 option(CARBON_ENABLE_GENERIC "Compile generic ion transport" ON)
 if(NOT (CARBON_ENABLE_PROTON_BROADBEAM OR CARBON_ENABLE_PROTON_MINIBEAM OR
         CARBON_ENABLE_CARBON_BROADBEAM OR CARBON_ENABLE_CARBON_MINIBEAM OR CARBON_ENABLE_GENERIC))
@@ -39,7 +41,6 @@ add_library(carbon_core
     src/device.cpp
     src/inelastic_package_v3.cpp
     src/io.cpp
-    src/smk.cpp
     src/material_nuclear_rates.cpp
     src/plan_run.cpp
     src/run_quality.cpp
@@ -56,6 +57,13 @@ add_library(carbon_core
     src/beamline_em.cpp
     src/urban_mcs_package.cpp
 )
+if(CARBON_ENABLE_SMK)
+    target_sources(carbon_core PRIVATE src/smk.cpp)
+    target_compile_definitions(carbon_core PUBLIC CARBON_ENABLE_SMK=1)
+endif()
+if(CARBON_ENABLE_LETD)
+    target_compile_definitions(carbon_core PUBLIC CARBON_ENABLE_LETD=1)
+endif()
 target_include_directories(carbon_core PUBLIC include PRIVATE src)
 target_compile_definitions(carbon_core PUBLIC CARBON_EM_AUDIT_SHARDS=64)
 foreach(pipeline PROTON_BROADBEAM PROTON_MINIBEAM CARBON_BROADBEAM CARBON_MINIBEAM GENERIC)

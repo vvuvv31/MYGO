@@ -579,18 +579,24 @@
     if (use_all_elastic && primary_elastic_projectile < 0)
         throw std::invalid_argument("All-ion elastic has no record for the YAML primary projectile");
     ElasticRecoilStoppingView recoil_stopping{};
+#ifdef CARBON_ENABLE_LETD
     ElasticRecoilStoppingView let_recoil_stopping{};
+#endif
     float* elastic_energy = nullptr; // local, queued charged, overflow
     std::uint32_t* elastic_audit = nullptr; // primary, secondary, bad query, unsupported recoil
     std::shared_ptr<ResidentPhysicsTables> all_elastic_resident;
     if(use_all_elastic) {
+#ifdef CARBON_ENABLE_LETD
         const bool need_let_recoil = !config.letd_output_prefix.empty() &&
             config.letd_estimator == LetdEstimator::ElectronicStoppingPower &&
             !(config.primary_atomic_number == 1 && config.primary_mass_number == 1);
+#endif
         const std::string elastic_key =
             input_cache_key(config.elastic_recoil_stopping_file) + "|" +
             input_cache_key(config.all_ion_elastic_file) + "|" +
+#ifdef CARBON_ENABLE_LETD
             (need_let_recoil ? input_cache_key(config.letd_recoil_electronic_stopping_file) : std::string("nolet")) + "|" +
+#endif
             std::to_string(primary_elastic_projectile) + "|" +
             std::to_string(enable_ct_grid) + "|" + std::string(Pipeline::name);
         if (retain_physics_device)
@@ -629,6 +635,7 @@
             recoil_stopping.full_nodes = upload_el("recoil_full_nodes", full_nodes);
             recoil_stopping.full_ranges = upload_el("recoil_full_ranges", full_ranges);
         }
+#ifdef CARBON_ENABLE_LETD
         if (need_let_recoil) {
             if (config.letd_recoil_electronic_stopping_file.empty())
                 throw std::invalid_argument("LET with all-ion elastic requires letd_recoil_electronic_stopping_file");
@@ -641,6 +648,7 @@
             auto* values = upload_el("let_recoil_values", electronic.values);
             let_recoil_stopping = {keys,se,values,recoil_stopping.np,recoil_stopping.ne};
         }
+#endif
         const auto elastic_bank_key = input_cache_key(config.all_ion_elastic_file);
         const auto& bank = inputs.get<AllIonElasticTable>(elastic_bank_key,
             [&] { return all_ion_elastic_prefetch().take(elastic_bank_key, [&] { return AllIonElasticTable::load(config.all_ion_elastic_file); }); });
@@ -941,6 +949,7 @@
         ? alloc_scratch_zeroed.template operator()<DoseAtomicT>("voxel_dose", number_of_voxels) : nullptr;
     auto* in_fov_dose_device = enable_voxel_scoring
         ? alloc_scratch_zeroed.template operator()<DepthAtomicT>("infov_dose", number_of_bins) : nullptr;
+#ifdef CARBON_ENABLE_SMK
     SmkScorer smk{};
     if (!config.smk.points.empty()) {
         const auto& table = config.smk;
@@ -950,6 +959,8 @@
         smk.ad_star = alloc_scratch_zeroed.template operator()<SmkAtomic>("smk_ad_star", number_of_voxels);
         smk.an = alloc_scratch_zeroed.template operator()<SmkAtomic>("smk_an", number_of_voxels);
     }
+#endif
+#ifdef CARBON_ENABLE_LETD
     const auto letd_estimator = config.letd_estimator;
     const bool let_protons_only = config.primary_atomic_number == 1 &&
                                   config.primary_mass_number == 1;
@@ -961,6 +972,7 @@
         let_numerator_device = alloc_scratch_zeroed.template operator()<float>("let_num", number_of_voxels);
         let_denominator_device = alloc_scratch_zeroed.template operator()<float>("let_den", number_of_voxels);
     }
+#endif
 
     const auto enable_inelastic = config.enable_inelastic;
     if (enable_inelastic && !use_schneider_primary_xs) {

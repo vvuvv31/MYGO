@@ -131,8 +131,10 @@ ElasticRecoilStoppingTable read_recoil_stopping(const std::filesystem::path& pat
 ElasticRecoilStoppingTable ElasticRecoilStoppingTable::load(const std::filesystem::path& path) {
     return read_recoil_stopping(path, false);
 }
+#ifdef CARBON_ENABLE_LETD
 ElasticRecoilStoppingTable
 ElasticRecoilStoppingTable::load_electronic(const std::filesystem::path& path) {
     return read_recoil_stopping(path, true);
 }
+#endif
 } // namespace carbon
