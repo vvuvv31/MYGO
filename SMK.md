@@ -1,6 +1,6 @@
-# SMK 分子计分
+# SMK Moment Scoring
 
-在启用体素计分的 YAML 中加入以下设置即可输出三个分子。
+Add the following settings to a voxel-scoring-enabled YAML file to output the three moments.
 
 ```yaml
 enable_voxel_scoring: true
@@ -8,8 +8,8 @@ smk_table_file: examples/SMK_table.txt
 dose_to_medium: false
 ```
 
-`dose_to_medium` 独立控制 MYGO 原有的物理剂量输出。需要同时保存物理剂量时，设为 true 并配置 `dose_to_medium_name: dose` 和 `dose_to_medium_type: mhd`。
+`dose_to_medium` independently controls MYGO's original physical dose output. To also save physical dose, set it to true and configure `dose_to_medium_name: dose` and `dose_to_medium_type: mhd`.
 
-GPU 按带电粒子的 Z 和步前能量（MeV/u）查表。每个体素分别累加 ΔD × zd、ΔD × zdStar、ΔD × zn，写入 `smk/Ad`、`smk/AdStar`、`smk/An`，单位均为 Gy²，格式为 MHD 和 float32 RAW。三个分子与物理剂量使用相同的体素质量和剂量缩放系数。每批单独保存，合并及后续计算交给后处理。稀疏 Dij 路径只计算物理剂量。
+The GPU looks up the table by the charged particle's Z and pre-step energy (MeV/u). Each voxel accumulates ΔD × zd, ΔD × zdStar, and ΔD × zn separately, written to `smk/Ad`, `smk/AdStar`, and `smk/An`, all in Gy², in MHD and float32 RAW format. The three moments use the same voxel masses and dose scaling factor as the physical dose. Each batch is saved separately; merging and subsequent calculations are left to post-processing. The sparse Dij path computes only physical dose.
 
-查表遵循 [TOPAS SMK 计分器](https://github.com/vvuvv31/topas_SMK_scorer_extension) 的默认插值方式。直接读取 pyMKM 表。每个 Fragment 段从行首开始，元素从 H 起按原子序数连续排列，每段至少两行，能量递增。程序按表中顺序使用数据，不做校验或排序。按能量对数插值，超界能量取端点，超过表中最大 Z 时使用最后一个元素。忽略 CellType 和 Parameter 表头。MYGO 将电离损失局部沉积，未显式输运 δ 电子。
+Lookup follows the default interpolation of the [TOPAS SMK scorer](https://github.com/vvuvv31/topas_SMK_scorer_extension). It reads pyMKM tables directly. Each Fragment section starts at the beginning of a line, elements are listed consecutively from H in order of atomic number, each section has at least two rows, and energies increase. The program uses the data in table order without validation or sorting. It interpolates logarithmically in energy, clamps out-of-range energies to the endpoints, and uses the last element when Z exceeds the table's maximum Z. CellType and Parameter headers are ignored. MYGO deposits ionization loss locally and does not explicitly transport δ electrons.
