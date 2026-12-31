@@ -120,6 +120,14 @@
             throw std::runtime_error("Invalid copper ion fluctuation draw: reject partial dose");
 
         if (copper_native_fragment_transport) {
+            const auto* iso =
+                minibeam_event_counts_host.data() + copper_fragment_isotope_fallback_slot;
+            if (iso[0] > 0) {
+                std::cout << "COPPER_ION_ISOTOPE_FALLBACK lookups=" << iso[0]
+                    << " first_Z=" << iso[1]
+                    << " first_A=" << iso[2]
+                    << " mapped_A=" << iso[3] << '\n';
+            }
             std::cout << "COPPER_ION_TRANSPORT_QUALITY failures="
                 << minibeam_event_counts_host[copper_ion_transport_failure_slot]
                 << " fragment_urban=" << minibeam_event_counts_host[copper_fragment_urban_slot]
