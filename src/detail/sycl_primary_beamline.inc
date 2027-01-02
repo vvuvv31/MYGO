@@ -509,6 +509,9 @@
                                     copper_nuclear_tau_remaining / rate_total - true_loss_path_mm) * rate_total
                                 : sycl::fmax(0.0F, copper_nuclear_tau_remaining -
                                     rate_total * true_loss_path_mm);
+                            if (!(copper_nuclear_tau_remaining > 0.0F)) {
+                                copper_nuclear_tau_active = false;
+                            }
                         }
                         if (in_copper) {
                             beamline_ever_in_copper_hist = true;
@@ -521,6 +524,7 @@
                         }
                         // Post-loss rates are used only to select a real nuclear candidate.
                         if (collision_in_step) {
+                            copper_nuclear_tau_active = false;
                             const auto collision_energy_u = energy_MeV * inverse_mass_number;
                             const auto elastic_rate = minibeam_copper_enable_elastic
                                 ? copper_elastic_grid.rate(collision_energy_u) : 0.0F;
@@ -533,7 +537,6 @@
                                 : 0.0F;
                             const auto total_nuclear_rate = elastic_rate + inelastic_rate;
                             if (total_nuclear_rate > 0.0F) {
-                                copper_nuclear_tau_active = false;
                                 const auto choose = rng::uniform01(
                                     spot_seed, rng_history, beamline_step, 61) *
                                     total_nuclear_rate;
